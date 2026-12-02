@@ -197,6 +197,29 @@ def fresh_pose(after, timeout=4.0):
     raise UserError("VRChat のログに位置が出ていません（入室時のダイアログで「協力する」を選べているか確認してください）")
 
 
+# ワールド（RestrictedTeleportHotkeys）がゆにSub のときだけ 1 秒ごとに出す姿勢。
+# 上下の視線（度。上が +）と、頭の高さ ÷ 立ったときの目の高さ（立って 1 前後、しゃがみ・伏せで下がる）
+SUB_POSE_PATTERN = re.compile(r"^(\S+ \S+) .*\[YuniSub Pose\] ([-\d.]+),([-\d.]+)")
+
+
+def fresh_sub_pose(after, timeout=4.0):
+    """after より後に記録された (時刻, 上下の視線, 頭の高さの比) を待つ"""
+    logs = sorted(VRC_LOGS.glob("output_log_*.txt"), key=lambda p: p.stat().st_mtime)
+    deadline = time.time() + timeout
+    while logs and time.time() < deadline:
+        with open(logs[-1], "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 65536))
+            tail = f.read().decode("utf-8", errors="replace").splitlines()
+        for line in reversed(tail):
+            if m := SUB_POSE_PATTERN.match(line):
+                t = dt.datetime.strptime(m.group(1), "%Y.%m.%d %H:%M:%S")
+                if t > after:
+                    return t, float(m.group(2)), float(m.group(3))
+                break
+        time.sleep(0.2)
+    raise UserError("VRChat のログに姿勢が出ていません（ワールドが姿勢のログに対応しているか確認してください）")
+
+
 def angle_diff(target, current):
     return (target - current + 540) % 360 - 180
 
@@ -235,6 +258,82 @@ def canvas_is_quad(img):
     pip = img.crop((round(w * 1090 / 1280), round(h * 604 / 720), round(w * 1260 / 1280), round(h * 700 / 720)))
     tl = np.asarray(img.crop((0, 0, w // 2, h // 2)).resize(pip.size), float)
     return np.abs(np.asarray(pip, float) - tl).mean() < 30
+
+
+def vrchat_frame(c):
+    """VRChat の画面を 1920x1080 で撮る。今のシーンにある VRChat のゲームキャプチャから撮る
+    （映っていないシーンのキャプチャは真っ黒になることがあり、ラジオのシーンは上にカメラの映像などが重なるため）"""
+    import numpy as np
+    from PIL import Image
+    scene = c.get_current_program_scene().current_program_scene_name
+    for item in c.get_scene_item_list(scene).scene_items:
+        if item.get("inputKind") != "game_capture" or not item["sceneItemEnabled"]:
+            continue
+        r = c.get_source_screenshot(item["sourceName"], "png", 1920, 1080, -1)
+        img = np.asarray(Image.open(io.BytesIO(base64.b64decode(r.image_data.split(",", 1)[1]))).convert("RGB"))
+        if img.max() > 0:
+            return img
+    raise UserError(f"OBS の今のシーン（{scene}）に VRChat の画面が映っていません")
+
+
+# メニューのカーソル（黒い縁取りの緑の矢印）の色と形。形は assets/cursor_mask.png（左上が矢印の先＝押す位置）
+CURSOR_COLOR = (25, 215, 155)
+
+
+def find_cursor(img):
+    """VRChat の画面からメニューのカーソルの先の位置と、形の一致度（1 で完全に一致）を返す。
+    緑の矢印の形と、そのまわりが緑でないこと（黒い縁）を合わせて見るので、緑のボタンや文字とは区別できる
+    （12/3 の実測: カーソルがあれば 0.95 以上、なければ 0.3 未満）"""
+    import cv2
+    import numpy as np
+    shape = (cv2.imread(str(ROOT / "assets" / "cursor_mask.png"), cv2.IMREAD_GRAYSCALE) > 127).astype(np.uint8)
+    pad = 3
+    shape = np.pad(shape, pad)
+    ring = cv2.dilate(shape, np.ones((2 * pad + 1, 2 * pad + 1), np.uint8)) - shape
+    kernel = shape.astype(np.float32) - ring.astype(np.float32) * (shape.sum() / ring.sum())
+    teal = (np.abs(img.astype(int) - CURSOR_COLOR).sum(2) < 120).astype(np.float32)
+    score = cv2.filter2D(teal, -1, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT) / shape.sum()
+    y, x = np.unravel_index(np.argmax(score), score.shape)
+    return int(x) + pad, int(y) + pad, float(score[y, x])
+
+
+def ui_mode(img):
+    """左上のデスクトップ HUD で、今の操作の状態を見分ける。メニューが開いていると「Esc」、カメラなどでカーソルを
+    出しているときは「Tab」の文字の箱が緑で塗られる（12/3 の実測: 緑の割合 0.84・0.22、閉じていれば 0）。
+    カーソルの形で見分けるとアバターの服などを、アイコン全体で見分けると半透明の HUD に透けた景色（タグの入力パネル）を
+    見間違えたので、文字の箱だけを見る。"menu" / "cursor" / None を返す"""
+    import numpy as np
+
+    def teal(x0, y0, x1, y1):
+        return float((np.abs(img[y0:y1, x0:x1].astype(int) - CURSOR_COLOR).sum(2) < 120).mean())
+    if teal(40, 86, 82, 104) > 0.5:
+        return "menu"
+    if teal(178, 86, 220, 104) > 0.1:
+        return "cursor"
+    return None
+
+
+def click_menu(c, target, label, tolerance=4):
+    """メニューの target（VRChat の画面 1920x1080 の座標）を押す。マウスを動かした量どおりにカーソルが動くとは限らない
+    （大きいメニューの中では 1 割ほど行き過ぎる）ので、画面でカーソルを探し、target に着いたのを確かめてから押す。
+    カーソルが見つからなければ押さずに止める（買い物の画面などを押さないように）"""
+    v = CFG["vrchat"]
+    for _ in range(6):
+        img = vrchat_frame(c)
+        if ui_mode(img) != "menu":
+            raise UserError(f"メニューが開いていません（「{label}」を押す前）")
+        x, y, score = find_cursor(img)
+        if score < 0.8:
+            raise UserError(f"メニューのカーソルが見つかりません（「{label}」を押す前）")
+        dx, dy = target[0] - x, target[1] - y
+        log(f"  「{label}」 カーソル=({x},{y}) ずれ=({dx},{dy})")
+        if abs(dx) <= tolerance and abs(dy) <= tolerance:
+            desktop_input(click=True)
+            time.sleep(2)
+            return
+        desktop_input(dx=round(dx / v["mouse_scale"]), dy=round(dy / v["mouse_scale"]))
+        time.sleep(0.5)
+    raise UserError(f"カーソルを「{label}」に合わせられませんでした")
 
 
 def join_key():
@@ -312,25 +411,62 @@ def osc_move(world_id, routes="routes"):
             time.sleep(2.5)  # 切り替わって描画されるまで待たないと、まだ前の状態に見えて押しすぎる
         raise UserError("配信用画面を 4 アングルにできませんでした（Streamer Mode がオンか確認してください）")
 
+    def open_menu(points):
+        """Esc でメニューを開き、[vrchat] の points（ボタンの座標の名前）を順に押す。
+        メニューやカメラが開いたままだと押す画面がずれるので、先に Esc で閉じきってから開く
+        （カメラが開いているときの Esc は、メニューを開かずにカメラを閉じる）"""
+        for _ in range(3):
+            mode = ui_mode(vrchat_frame(c))
+            if mode is None:
+                break
+            log(f"  {'メニュー' if mode == 'menu' else 'カメラなど'}が開いたままなので Esc で閉じる")
+            desktop_input(keys="esc")
+            time.sleep(1.5)
+        else:
+            raise UserError("メニューやカメラを閉じられませんでした")
+        desktop_input(keys="esc")
+        time.sleep(2)
+        if ui_mode(vrchat_frame(c)) != "menu":
+            raise UserError("Esc でメニューが開きませんでした")
+        for name in points:
+            click_menu(c, v[name], name)
+
     def open_stream_camera(step):
         """ストリームカメラを開いて Spout に流す。OSC ではカメラを開けない（モードの値が変わるだけ）し、
         位置も指定できない（Pose は読み取り専用）ので、クイックメニューのカメラのタブから開く。カメラは開いたときの
-        視線の先に出るので、立ち位置と向きをそろえてから呼ぶ。メニューを開くとカーソルは画面の中央に出る。
-        マウスの移動量は Windows のポインター速度の分だけ縮むので、mouse_scale で割って送る"""
+        視線の先に出るので、立ち位置と向きをそろえてから呼ぶ"""
         osc.send_message("/usercamera/Mode", 0)  # 開いていれば閉じる（毎回同じ位置に開き直す）
         time.sleep(1)
-        desktop_input(keys="esc")
-        time.sleep(2)
-        x, y = v["screen_center"]
-        for tx, ty in (v["menu_camera_tab"], v["menu_stream_camera"]):
-            desktop_input(dx=round((tx - x) / v["mouse_scale"]), dy=round((ty - y) / v["mouse_scale"]), click=True)
-            x, y = tx, ty
-            time.sleep(2)
+        open_menu(["menu_camera_tab", "menu_stream_camera"])
         osc.send_message("/usercamera/Zoom", float(step.get("zoom", 45)))
         osc.send_message("/usercamera/Streaming", True)
         # カメラのマスクの「UI 表示」。メニューからでも変えられるが、ページをめくる必要があるので OSC で送る
         osc.send_message("/usercamera/ShowUIInCamera", bool(step.get("show_ui", False)))
         time.sleep(2)
+
+    def sub_pose():
+        return fresh_sub_pose(dt.datetime.now().replace(microsecond=0))
+
+    def stand_up():
+        """伏せ・しゃがみを立ちに戻す。C（しゃがみ）と Z（伏せ）は押すたびに切り替わるので、頭の高さを見ながら押す"""
+        for _ in range(6):
+            ratio = sub_pose()[2]
+            log(f"  姿勢 頭の高さ {ratio:.2f}")
+            if ratio >= v.get("stand_ratio", 0.85):
+                return
+            desktop_input(keys="z" if ratio < v.get("prone_ratio", 0.45) else "c")
+            time.sleep(1.5)
+        raise UserError("立った姿勢に戻せませんでした")
+
+    def look(target, tolerance=1.5):
+        """上下の視線を target 度（上が +）に合わせる。マウスを上に動かすと上を向く"""
+        for _ in range(10):
+            err = target - sub_pose()[1]
+            log(f"  上下の視線 {target}° err={err:.1f}")
+            if abs(err) < tolerance:
+                return
+            desktop_input(dy=-round(err / v["mouse_pitch_deg_per_unit"]))
+        raise UserError("上下の視線を合わせられませんでした")
 
     done_path = ROOT / "route_done.json"
     done = load(done_path) if done_path.exists() else {}
@@ -353,6 +489,20 @@ def osc_move(world_id, routes="routes"):
             open_stream_camera(step)
         elif "walk" in step:
             walk(step["walk"])
+        elif "menu" in step:
+            open_menu(step["menu"])
+            # 押した後にメニューが閉じることもあるので、まだ開いているときだけ Esc で閉じる
+            if step.get("close", True) and ui_mode(vrchat_frame(c)) == "menu":
+                desktop_input(keys="esc")
+                time.sleep(1)
+        elif "stand" in step:
+            stand_up()
+            # 伏せなどの once のキーは、立ちに戻したので次はまた押す
+            if done:
+                done.clear()
+                save(done_path, done)
+        elif "look" in step:
+            look(step["look"], step.get("tolerance", 1.5))
         elif "face" in step:
             face(step["face"], step.get("tolerance", 5))
         elif "aim_from_floor" in step:
@@ -457,6 +607,55 @@ def cmd_radio(p):
     return {"moved": moved, "scene": r["scene"]}
 
 
+def cmd_standby(p):
+    """ゆにSub を待機場所へ戻す（役割がないとき）。ワープして、立った姿勢・決まった向き・上下の視線にそろえる"""
+    location = p.get("location")
+    if location and not LOCATION_PATTERN.match(location):
+        raise UserError("インスタンスの形式が不正です")
+    if LATEST.exists() and load(Path(load(LATEST)["dir"]) / "session.json")["state"] == "recording":
+        raise UserError("LT を録画中です（録画を終えてから押してください）")
+    if not vrchat_running():
+        raise UserError("VRChat が起動していません（先に「サブアカウントで入る」を押してください）")
+    if hang := vrchat_hang():
+        raise UserError(f"{hang}。「🖥️ サブアカウントで入る」で起動し直してから、もう一度押してください")
+    here = current_location()
+    if not here:
+        raise UserError("VRChat がまだインスタンスに入っていません")
+    if location and here != location:
+        raise UserError("サブアカウントが別のインスタンスにいます（最新の「サブアカウントで入る」を押してください）")
+
+    moved = osc_move(here.split(":")[0], "standby_routes")
+    if not moved:
+        raise UserError("このワールドの待機場所の手順が登録されていません")
+    log(f"待機 {moved} {here}")
+    return {"moved": moved}
+
+
+def cmd_pedestal(p):
+    """VRC グループ（エンジニア集会）のペデスタルを出す。設置場所へワープし、姿勢と視線をそろえてから、
+    メニューのグループのページの丸 3 つのアイコンで出す"""
+    location = p.get("location")
+    if location and not LOCATION_PATTERN.match(location):
+        raise UserError("インスタンスの形式が不正です")
+    if LATEST.exists() and load(Path(load(LATEST)["dir"]) / "session.json")["state"] == "recording":
+        raise UserError("LT を録画中です（録画を終えてから押してください）")
+    if not vrchat_running():
+        raise UserError("VRChat が起動していません（先に「サブアカウントで入る」を押してください）")
+    if hang := vrchat_hang():
+        raise UserError(f"{hang}。「🖥️ サブアカウントで入る」で起動し直してから、もう一度押してください")
+    here = current_location()
+    if not here:
+        raise UserError("VRChat がまだインスタンスに入っていません")
+    if location and here != location:
+        raise UserError("サブアカウントが別のインスタンスにいます（最新の「サブアカウントで入る」を押してください）")
+
+    moved = osc_move(here.split(":")[0], "pedestal_routes")
+    if not moved:
+        raise UserError("このワールドのペデスタルの手順が登録されていません")
+    log(f"ペデスタル {moved} {here}")
+    return {"moved": moved}
+
+
 def cmd_mark(p):
     for key in ("lt_id", "title"):
         if not isinstance(p.get(key), str) or not p[key].strip():
@@ -509,7 +708,8 @@ def cmd_status(p):
                       for c in s.get("clips", [])]}
 
 
-BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "mark": cmd_mark, "end": cmd_end, "stop": cmd_stop, "status": cmd_status}
+BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "standby": cmd_standby, "pedestal": cmd_pedestal, "mark": cmd_mark, "end": cmd_end,
+                "stop": cmd_stop, "status": cmd_status}
 
 
 # ---------- 編集 ----------
