@@ -9,8 +9,8 @@ describe('instanceFeature', () => {
   });
 
   it('/create-instance の結果に付くボタンをそろえて持つ', () => {
-    // サブアカウントで入る・自分に招待と、録画パネルの 7 つ
-    expect(Object.keys(instanceFeature.buttons ?? {})).toHaveLength(9);
+    // サブアカウントで入る・自分に招待・待機場所・ペデスタルと、録画パネルの 7 つ
+    expect(Object.keys(instanceFeature.buttons ?? {})).toHaveLength(11);
     for (const handler of Object.values(instanceFeature.buttons ?? {})) expect(handler).toBeTypeOf('function');
   });
 });

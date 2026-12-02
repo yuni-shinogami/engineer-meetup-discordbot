@@ -12,7 +12,7 @@ import { formatError, requireOperatorRole } from '../../shared/interaction';
 import { formatDateKey } from '../../shared/meetup-dates';
 import { ltStore } from '../lt/index';
 import { ARCHIVE_POLICY_SHORT, type ArchivePolicy, type LtEntry } from '../lt/index';
-import { instanceNameOf, readLatest } from './vrc-launcher';
+import { handleJoinSubButton, instanceNameOf, readLatest } from './vrc-launcher';
 
 /**
  * LT の録画。サブアカウントが入っている PC（gaming-laptop）の OBS で録画し、
@@ -24,6 +24,10 @@ import { instanceNameOf, readLatest } from './vrc-launcher';
 export const LT_REC_START_BUTTON = 'ltrec:start';
 /** エンジニア集会アフターラジオの準備。録画 PC の OBS で配信するので、録画と同じ接続を使う。 */
 export const LT_REC_RADIO_BUTTON = 'ltrec:radio';
+/** サブアカウントを待機場所へ戻す（役割がないとき）。録画 PC がワープさせ、立ち姿勢・向き・視線をそろえる。 */
+export const LT_REC_STANDBY_BUTTON = 'ltrec:standby';
+/** エンジニア集会のグループのペデスタルを出す。録画 PC がサブアカウントのメニューから置く。 */
+export const LT_REC_PEDESTAL_BUTTON = 'ltrec:pedestal';
 export const LT_REC_MARK_BUTTON = 'ltrec:mark';
 export const LT_REC_END_BUTTON = 'ltrec:end';
 export const LT_REC_STOP_BUTTON = 'ltrec:stop';
@@ -33,8 +37,10 @@ export const LT_REC_STATUS_BUTTON = 'ltrec:status';
 /** アップロードした動画のタイトルに入れる集会名。 */
 const EVENT_NAME = 'エンジニア集会';
 
-/** start・radio は入室直後のダイアログ待ち・ワープ・画面やカメラの準備までやるので長めに待つ。 */
+/** start・radio・standby は入室直後のダイアログ待ち・ワープ・画面やカメラの準備までやるので長めに待つ。 */
 const START_TIMEOUT_MS = 150_000;
+/** pedestal はメニューのボタンを 6 つ、カーソルを確かめながら押すので 2 分ほどかかる（12/3 の実測）。 */
+const PEDESTAL_TIMEOUT_MS = 300_000;
 const SSH_TIMEOUT_MS = 30_000;
 
 /** 録画終了後、編集とアップロードの完了を見に行く間隔と打ち切り。 */
@@ -50,7 +56,7 @@ const HANG_ADVICE = '「⏹ 録画終了」で録画を止め、「🖥️ サ�
 /** ボタンは 1 行 5 個まで。登壇者ボタンは 3 行まで使い、残りの 1 行を操作ボタンに充てる。 */
 const MAX_LT_BUTTONS = 15;
 
-type RecorderVerb = 'start' | 'radio' | 'mark' | 'end' | 'stop' | 'status';
+type RecorderVerb = 'start' | 'radio' | 'standby' | 'pedestal' | 'mark' | 'end' | 'stop' | 'status';
 /** `edited` は YouTube を認可する前の終点（切り出しまで済み、アップロードはしていない）。 */
 type RecorderState = 'recording' | 'processing' | 'edited' | 'uploading' | 'done' | 'error';
 
@@ -102,7 +108,9 @@ export function callRecorder<T = Record<string, unknown>>(
     config.ltRecorderSshTarget,
     request,
   ];
-  const timeout = verb === 'start' || verb === 'radio' ? START_TIMEOUT_MS : SSH_TIMEOUT_MS;
+  const timeout = verb === 'pedestal'
+    ? PEDESTAL_TIMEOUT_MS
+    : verb === 'start' || verb === 'radio' || verb === 'standby' ? START_TIMEOUT_MS : SSH_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     execFile('ssh', args, { timeout, encoding: 'buffer' }, (error, stdout, stderr) => {
       const line = stdout.toString('utf-8').trim().split('\n').pop() ?? '';
@@ -139,6 +147,20 @@ export function radioPrepButton(location: string): ButtonBuilder {
   return new ButtonBuilder()
     .setCustomId(buildCustomId(LT_REC_RADIO_BUTTON, instanceNameOf(location)))
     .setLabel('📻 ラジオ準備')
+    .setStyle(ButtonStyle.Secondary);
+}
+
+export function standbyButton(location: string): ButtonBuilder {
+  return new ButtonBuilder()
+    .setCustomId(buildCustomId(LT_REC_STANDBY_BUTTON, instanceNameOf(location)))
+    .setLabel('🏠 待機場所へ')
+    .setStyle(ButtonStyle.Secondary);
+}
+
+export function pedestalButton(location: string): ButtonBuilder {
+  return new ButtonBuilder()
+    .setCustomId(buildCustomId(LT_REC_PEDESTAL_BUTTON, instanceNameOf(location)))
+    .setLabel('📌 ペデスタルを出す')
     .setStyle(ButtonStyle.Secondary);
 }
 
@@ -314,6 +336,74 @@ export async function handleRadioPrepButton(interaction: ButtonInteraction, args
     console.error('handleRadioPrepButton failed:', error);
     await interaction.editReply(formatError(error));
   }
+}
+
+/** サブアカウントを動かすボタン（待機場所・ペデスタル）が録画 PC に送るものと、押したときの案内。 */
+const SUB_MOVES = {
+  standby: {
+    progress: '🏠 サブアカウントを待機場所に移しています（20 秒ほどかかります）…',
+    done: (moved: string) => `🏠 サブアカウントを待機場所に移しました（${moved}）。`,
+  },
+  pedestal: {
+    progress: '📌 サブアカウントのメニューからグループのペデスタルを出しています（2〜3 分かかります）…',
+    done: (moved: string) => `📌 グループのペデスタルを出しました（${moved}）。インスタンスを離れるまで残ります。`,
+  },
+} as const;
+
+async function handleSubMoveButton(interaction: ButtonInteraction, args: string[], verb: keyof typeof SUB_MOVES) {
+  if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
+
+  // 「サブアカウントで入る」と同じく、最新のインスタンスのボタンだけを受け付ける
+  const latest = readLatest();
+  if (!latest || instanceNameOf(latest.location) !== args[0]) {
+    await interaction.reply({
+      content: 'ℹ️ このボタンのインスタンスは、その後に作成したインスタンスに置き換わっています。最新の /create-instance の結果から押してください。',
+      ephemeral: true,
+    });
+    return;
+  }
+
+  await interaction.deferReply();
+  try {
+    await interaction.editReply(SUB_MOVES[verb].progress);
+    const result = await callRecorder<{ moved: string }>(verb, { location: latest.location });
+    await interaction.editReply(SUB_MOVES[verb].done(result.moved));
+  } catch (error) {
+    console.error(`handleSubMoveButton(${verb}) failed:`, error);
+    await interaction.editReply(formatError(error));
+  }
+}
+
+export async function handleStandbyButton(interaction: ButtonInteraction, args: string[]) {
+  await handleSubMoveButton(interaction, args, 'standby');
+}
+
+export async function handlePedestalButton(interaction: ButtonInteraction, args: string[]) {
+  await handleSubMoveButton(interaction, args, 'pedestal');
+}
+
+/**
+ * 「サブアカウントで入る」。入室を確かめられたら、続けてグループのペデスタルを出し、待機場所へ移す。
+ * ペデスタルを出せなくても待機場所へは移す。録画 PC がつながっていなければ入室だけ。
+ */
+export async function handleJoinSubAndArrangeButton(interaction: ButtonInteraction, args: string[]) {
+  const location = await handleJoinSubButton(interaction, args);
+  if (!location || !isLtRecorderConfigured()) return;
+
+  const lines = ['✅ サブアカウントがインスタンスに入りました。'];
+  for (const verb of ['pedestal', 'standby'] as const) {
+    await interaction.editReply([...lines, SUB_MOVES[verb].progress].join('\n'));
+    try {
+      const result = await callRecorder<{ moved: string }>(verb, { location });
+      lines.push(SUB_MOVES[verb].done(result.moved));
+    } catch (error) {
+      console.error(`handleJoinSubAndArrangeButton(${verb}) failed:`, error);
+      const reason = error instanceof Error ? error.message : String(error);
+      const button = verb === 'pedestal' ? '「📌 ペデスタルを出す」' : '「🏠 待機場所へ」';
+      lines.push(`⚠️ ${verb === 'pedestal' ? 'ペデスタルを出せませんでした' : '待機場所に移せませんでした'}: ${reason}（${button}でやり直せます）`);
+    }
+  }
+  await interaction.editReply(lines.join('\n'));
 }
 
 export async function handleLtRecordStartButton(interaction: ButtonInteraction, args: string[]) {

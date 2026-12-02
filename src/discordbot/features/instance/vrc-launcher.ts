@@ -102,8 +102,12 @@ export function readLatest(): LatestState | null {
   }
 }
 
-export async function handleJoinSubButton(interaction: ButtonInteraction, args: string[]) {
-  if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
+/**
+ * 「サブアカウントで入る」。入室を確かめられたら、続きの処理（ペデスタル・待機場所）のために入った location を返し、
+ * それ以外（権限がない・古いボタン・起動や入室の失敗）は理由を返信して null を返す。
+ */
+export async function handleJoinSubButton(interaction: ButtonInteraction, args: string[]): Promise<string | null> {
+  if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return null;
 
   // ボタンには最新のインスタンスしか結びつけられない。後から別のインスタンスを作っていたら、古いボタンでは入らせない
   const latest = readLatest();
@@ -112,7 +116,7 @@ export async function handleJoinSubButton(interaction: ButtonInteraction, args: 
       content: 'ℹ️ このボタンのインスタンスは、その後に作成したインスタンスに置き換わっています。最新の /create-instance の結果から押してください。',
       ephemeral: true,
     });
-    return;
+    return null;
   }
 
   await interaction.deferReply({ ephemeral: true });
@@ -121,7 +125,7 @@ export async function handleJoinSubButton(interaction: ButtonInteraction, args: 
   } catch (error) {
     console.error('handleJoinSubButton failed:', error);
     await interaction.editReply(formatError(error));
-    return;
+    return null;
   }
 
   // 起動できても、入室に失敗したり別のインスタンスに入ったりすることがあるので、ログで入室を確かめてから知らせる
@@ -129,9 +133,11 @@ export async function handleJoinSubButton(interaction: ButtonInteraction, args: 
   try {
     const at = await waitSubAccountJoin(latest.location);
     await interaction.editReply(`✅ サブアカウントがインスタンスに入りました${at ? `（${at}）` : ''}。`);
+    return latest.location;
   } catch (error) {
     console.error('waitSubAccountJoin failed:', error);
     const reason = error instanceof Error ? error.message : String(error);
     await interaction.editReply(`⚠️ サブアカウントの入室を確認できませんでした: ${reason}\nもう一度ボタンを押すと起動し直します。`);
+    return null;
   }
 }

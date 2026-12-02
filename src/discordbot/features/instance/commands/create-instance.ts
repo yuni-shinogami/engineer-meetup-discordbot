@@ -3,7 +3,7 @@ import { config } from '../../../config';
 import { storage } from '../../../storage';
 import { vrcLinkStore } from '../vrc-links';
 import { isVrcLauncherConfigured, joinSubButton } from '../vrc-launcher';
-import { isLtRecorderConfigured, ltRecordStartButton, radioPrepButton } from '../lt-recorder';
+import { isLtRecorderConfigured, ltRecordStartButton, pedestalButton, radioPrepButton, standbyButton } from '../lt-recorder';
 import { describeInvites, inviteMeButton } from '../vrc-invite';
 import { requireOperatorRole, formatError } from '../../../shared/interaction';
 import {
@@ -56,9 +56,13 @@ export async function handleCreateInstanceCommand(interaction: ChatInputCommandI
       ...(isVrcLauncherConfigured() ? [joinSubButton(result.location)] : []),
       ...(isLtRecorderConfigured() ? [ltRecordStartButton(result.location, isProd), radioPrepButton(result.location)] : []),
     ];
+    // ボタンは 1 行 5 個まで。サブアカウントを動かすボタンは 2 行目に置く
+    const subButtons = isLtRecorderConfigured() ? [standbyButton(result.location), pedestalButton(result.location)] : [];
     await interaction.editReply({
       content: lines.join('\n'),
-      components: buttons.length > 0 ? [new ActionRowBuilder<ButtonBuilder>().addComponents(buttons)] : [],
+      components: [buttons, subButtons]
+        .filter(row => row.length > 0)
+        .map(row => new ActionRowBuilder<ButtonBuilder>().addComponents(row)),
     });
   } catch (error) {
     console.error('handleCreateInstanceCommand failed:', error);

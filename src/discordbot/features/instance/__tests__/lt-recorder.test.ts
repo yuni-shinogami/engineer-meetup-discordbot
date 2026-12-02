@@ -4,6 +4,7 @@ import type { ButtonInteraction } from 'discord.js';
 const mocks = vi.hoisted(() => ({
   execFile: vi.fn(),
   readLatest: vi.fn(),
+  handleJoinSubButton: vi.fn(),
   store: { get: vi.fn(), entriesOnDate: vi.fn() },
   config: {
     ltRecorderSshTarget: 'user@vrchat-pc',
@@ -16,6 +17,7 @@ vi.mock('../../../config', () => ({ config: mocks.config }));
 vi.mock('../../lt/store', () => ({ ltStore: mocks.store }));
 vi.mock('../vrc-launcher', () => ({
   readLatest: mocks.readLatest,
+  handleJoinSubButton: mocks.handleJoinSubButton,
   instanceNameOf: (location: string) => location.split(':')[1]?.split('~')[0] ?? '',
 }));
 vi.mock('../../../shared/interaction', () => ({
@@ -27,10 +29,15 @@ import {
   callRecorder,
   handleLtRecordMarkButton,
   handleLtRecordStartButton,
+  handleJoinSubAndArrangeButton,
   handleLtRecordStopConfirm,
+  handlePedestalButton,
   handleRadioPrepButton,
+  handleStandbyButton,
   ltRecordStartButton,
+  pedestalButton,
   radioPrepButton,
+  standbyButton,
   recordingPanelRows,
   renderStatus,
   type RecorderStatus,
@@ -426,5 +433,83 @@ describe('ラジオ準備', () => {
     await handleRadioPrepButton(i, ['45350']);
 
     expect(i.editReply).toHaveBeenLastCalledWith(expect.stringContaining('ストリームカメラの映像'));
+  });
+});
+
+describe('待機場所・ペデスタル', () => {
+  it('ボタンは最新のインスタンスに結びつく', () => {
+    expect((standbyButton(LOCATION).toJSON() as { custom_id: string }).custom_id).toBe('ltrec:standby:45350');
+    expect((pedestalButton(LOCATION).toJSON() as { custom_id: string }).custom_id).toBe('ltrec:pedestal:45350');
+  });
+
+  it('待機場所へ移し、移った場所を返す', async () => {
+    recorderReplies({ standby: { ok: true, moved: '待機場所' } });
+    const i = interaction();
+
+    await handleStandbyButton(i, ['45350']);
+
+    const request = sentRequests()[0]!;
+    expect(request.startsWith('standby ')).toBe(true);
+    expect(decodePayload(request)).toEqual({ location: LOCATION });
+    expect((mocks.execFile.mock.calls[0]![2] as { timeout: number }).timeout).toBe(150_000);
+    expect(i.editReply).toHaveBeenLastCalledWith(expect.stringContaining('待機場所に移しました'));
+  });
+
+  it('ペデスタルはメニューを何度も押すので、ほかより長く待つ', async () => {
+    recorderReplies({ pedestal: { ok: true, moved: 'ペデスタルの設置場所' } });
+    const i = interaction();
+
+    await handlePedestalButton(i, ['45350']);
+
+    expect(sentRequests()[0]!.startsWith('pedestal ')).toBe(true);
+    expect((mocks.execFile.mock.calls[0]![2] as { timeout: number }).timeout).toBe(300_000);
+    expect(i.editReply).toHaveBeenLastCalledWith(expect.stringContaining('ペデスタルを出しました'));
+  });
+
+  it('後から別のインスタンスが作られていれば動かさない', async () => {
+    const i = interaction();
+
+    await handleStandbyButton(i, ['11111']);
+    await handlePedestalButton(i, ['11111']);
+
+    expect(mocks.execFile).not.toHaveBeenCalled();
+    expect(i.reply).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('サブアカウントで入った後', () => {
+  it('入室を確かめたら、ペデスタルを出してから待機場所へ移す', async () => {
+    mocks.handleJoinSubButton.mockResolvedValue(LOCATION);
+    recorderReplies({ pedestal: { ok: true, moved: 'ペデスタルの設置場所' }, standby: { ok: true, moved: '待機場所' } });
+    const i = interaction();
+
+    await handleJoinSubAndArrangeButton(i, ['45350']);
+
+    expect(sentRequests().map(r => r.split(' ')[0])).toEqual(['pedestal', 'standby']);
+    expect(i.editReply).toHaveBeenLastCalledWith(expect.stringMatching(/入りました[\s\S]*ペデスタルを出しました[\s\S]*待機場所に移しました/));
+  });
+
+  it('ペデスタルを出せなくても待機場所へは移し、やり直し方を知らせる', async () => {
+    mocks.handleJoinSubButton.mockResolvedValue(LOCATION);
+    recorderReplies({ pedestal: { ok: false, error: 'メニューのカーソルが見つかりません' }, standby: { ok: true, moved: '待機場所' } });
+    const i = interaction();
+
+    await handleJoinSubAndArrangeButton(i, ['45350']);
+
+    expect(sentRequests().map(r => r.split(' ')[0])).toEqual(['pedestal', 'standby']);
+    const last = i.editReply.mock.calls[i.editReply.mock.calls.length - 1]![0] as string;
+    expect(last).toContain('ペデスタルを出せませんでした: メニューのカーソルが見つかりません');
+    expect(last).toContain('「📌 ペデスタルを出す」');
+    expect(last).toContain('待機場所に移しました');
+  });
+
+  it('入室できなかったら何もしない', async () => {
+    mocks.handleJoinSubButton.mockResolvedValue(null);
+    const i = interaction();
+
+    await handleJoinSubAndArrangeButton(i, ['45350']);
+
+    expect(mocks.execFile).not.toHaveBeenCalled();
+    expect(i.editReply).not.toHaveBeenCalled();
   });
 });
