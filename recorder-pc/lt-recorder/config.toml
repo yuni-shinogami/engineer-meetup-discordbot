@@ -3,11 +3,16 @@ osc_port = 9000          # サブアカの VRChat は vrc-launcher が既定の�
 turn_deg_per_sec = 200   # LookHorizontal=1.0 での回転速度（実測: 0.5 秒で約 100°）。1.0 未満では回らない
 walk_m_per_sec = 2.0     # Vertical=1.0 での移動速度（実測。しゃがみ・伏せだと 0.2 まで落ちる）
 hang_sec = 60            # VRChat のログがこれだけ止まっていたら固まっているとみなす（在室中は毎秒ログが出る）
-# クイックメニューのクリック位置（VRChat の画面 1920x1080 の座標）。ストリームカメラを開くのに使う
-screen_center = [960, 540]          # メニューを開いたときのカーソルの位置
+# メニューのクリック位置（VRChat の画面 1920x1080 の座標）。画面でカーソルを探し、着いたのを確かめてから押す
 menu_camera_tab = [959, 930]        # 下に並んだタブのカメラ
 menu_stream_camera = [895, 448]     # カメラのタブの「ストリームカメラ」（2026-12 の UI 変更で、上に「カメラ」の見出しが入り 515 から上がった）
-mouse_scale = 0.744                 # 送った移動量に対して実際にカーソルが動く割合（Windows のポインター速度。実測）
+menu_group_tab = [959, 765]         # Launch Pad の「グループ」
+menu_group_item = [470, 438]        # グループの画面の左の列の「エンジニア集会」（ゆにSub が入るグループが増えるとずれる）
+menu_group_share = [1398, 158]      # グループのページの右上、丸 3 つが線でつながったアイコン（「共有」の画面が開く）
+menu_group_pedestal = [877, 533]    # 「共有」の画面の「ペデスタルを置く」（「ペデスタルでの共有」の設定の画面が開く）
+menu_pedestal_until_leave = [683, 404]  # 「ペデスタルでの共有」の期間「インスタンスを離れるまで」（可視性は既定のパブリックのまま）
+menu_pedestal_confirm = [959, 718]  # 「ペデスタルでの共有」の「確認」
+mouse_scale = 0.744                 # 送った移動量に対して実際にカーソルが動く割合（目安。大きいメニューでは 1 割ほど行き過ぎる）
 mouse_deg_per_unit = 0.125          # 視線モードでマウスを 1 動かしたときに回る角度（実測。右が +）
 # 頭の高さ ÷ 立ったときの目の高さ（ワールドの [YuniSub Pose]）で姿勢を見分ける。未実測の仮の値
 stand_ratio = 0.85                  # これ以上なら立っている
@@ -138,4 +143,20 @@ steps = [
   { note = "待機場所にワープ", keys = "rshift+3", then_wait = 2 },
   { note = "立った姿勢に戻す", stand = true },
   { note = "視線を水平にする", look = 0 },
+]
+
+# VRC グループ（エンジニア集会）のペデスタルを出す。lt.py pedestal で実行する。書き方は standby_routes と同じで、ほかに
+#   menu = [ボタン, ...]  Esc でメニューを開き、[vrchat] のボタンの座標を順に押す。close = false でなければ最後に Esc で閉じる
+[pedestal_routes.wrld_585f45ea-c6a6-4ba5-ad6a-188dd822f574]
+name = "エンジニアの集会場_v3 ペデスタルの設置場所"
+steps = [
+  { note = "入室時のダイアログへの自動回答を待つ", wait_pose = 30 },
+  # ワールドのギミック: ゆにSub が右Shift+4 でペデスタルの設置場所へワープする
+  { note = "設置場所にワープ", keys = "rshift+4", then_wait = 2 },
+  { note = "立った姿勢に戻す", stand = true },
+  { note = "視線を水平にする", look = 0 },
+  { note = "グループのページからペデスタルを出す", menu = ["menu_group_tab", "menu_group_item", "menu_group_share", "menu_group_pedestal",
+                                                            "menu_pedestal_until_leave", "menu_pedestal_confirm"] },
+  # 「確認」の後は置く位置を選ぶ画面になり、視線の先から床へ伸びる弧の先に置かれる（Esc で取り消し）
+  { note = "ペデスタルを置く", click = true },
 ]
