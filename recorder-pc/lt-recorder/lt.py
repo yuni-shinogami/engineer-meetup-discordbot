@@ -63,28 +63,50 @@ def recording_session():
 
 # ---------- OBS ----------
 
+# OBS WebSocket のリクエストの結果のうち、「OBS がまだ準備できていない」（起動直後など）
+OBS_NOT_READY = 207
+
+
 def obs():
     import obsws_python as obsws
+    import obsws_python.error  # noqa: F401  （obsws.error.OBSSDKRequestError を使う）
     conf = load(Path(os.environ["APPDATA"]) / "obs-studio/plugin_config/obs-websocket/config.json")
 
     def connect():
         return obsws.ReqClient(host="localhost", port=conf["server_port"], password=conf["server_password"], timeout=10)
 
+    def ready(c, deadline):
+        # WebSocket が開いても、起動したばかりの OBS はしばらく「まだ準備ができていない」（207）を返すので、返らなくなるまで待つ
+        while True:
+            try:
+                c.get_record_status()
+                return c
+            except obsws.error.OBSSDKRequestError as ex:
+                if ex.code != OBS_NOT_READY:
+                    raise
+                if time.time() > deadline:
+                    raise UserError("OBS の起動が終わりません（OBS の画面を確かめてください）") from ex
+                time.sleep(2)
+
     try:
-        return connect()
+        c = connect()
     except Exception:
-        pass
+        c = None
+    if c is not None:
+        return ready(c, time.time() + 60)
     # OBS が起動していなければ、タスク LT-Recorder-OBS でログイン中のデスクトップに起動して、WebSocket が開くのを待つ
     log("OBS に接続できないので起動します")
     subprocess.run(["schtasks", "/run", "/tn", "LT-Recorder-OBS"], capture_output=True)
-    deadline = time.time() + 60
+    deadline = time.time() + 90
     while True:
         time.sleep(2)
         try:
-            return connect()
+            c = connect()
         except Exception as ex:
             if time.time() > deadline:
-                raise UserError(f"OBS に接続できません（起動していて WebSocket が有効か確認してください）: {ex}")
+                raise UserError(f"OBS に接続できません（起動していて WebSocket が有効か確認してください）: {ex}") from ex
+            continue
+        return ready(c, deadline)
 
 
 def ensure_scene(c):
