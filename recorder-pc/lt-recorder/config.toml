@@ -9,6 +9,9 @@ menu_camera_tab = [959, 930]        # 下に並んだタブのカメラ
 menu_stream_camera = [895, 448]     # カメラのタブの「ストリームカメラ」（2026-12 の UI 変更で、上に「カメラ」の見出しが入り 515 から上がった）
 mouse_scale = 0.744                 # 送った移動量に対して実際にカーソルが動く割合（Windows のポインター速度。実測）
 mouse_deg_per_unit = 0.125          # 視線モードでマウスを 1 動かしたときに回る角度（実測。右が +）
+# 頭の高さ ÷ 立ったときの目の高さ（ワールドの [YuniSub Pose]）で姿勢を見分ける。未実測の仮の値
+stand_ratio = 0.85                  # これ以上なら立っている
+prone_ratio = 0.45                  # これ未満なら伏せ（Z で戻す）。間はしゃがみ（C で戻す）
 
 [obs]
 scene = "LT録画"
@@ -121,4 +124,18 @@ steps = [
   # カメラは開いたときの視線の先に出るので、向きをそろえてから開く
   { note = "カメラの向きをそろえる", face = 0, tolerance = 1.5 },   # 数度ずれると構図が横にずれるので細かく合わせる
   { note = "ストリームカメラを開いて Spout に流す", stream_camera = true, zoom = 40, show_ui = true },
+]
+
+# ゆにSub の待機場所（役割がないとき）。lt.py standby で実行する。書き方は routes と同じで、ほかに
+#   stand = true  伏せ・しゃがみを立ちに戻す（ワールドが出す頭の高さを見て C・Z を押す。基準は [vrchat] の stand_ratio・prone_ratio）
+#   look = 角度   上下の視線を合わせる（0 で水平、上が +）
+# 左右の向きは、ワールドがワープするときに待機場所の向きにそろえる
+[standby_routes.wrld_585f45ea-c6a6-4ba5-ad6a-188dd822f574]
+name = "エンジニアの集会場_v3 待機場所"
+steps = [
+  { note = "入室時のダイアログへの自動回答を待つ", wait_pose = 30 },
+  # ワールドのギミック: ゆにSub が右Shift+3 で待機場所へワープする
+  { note = "待機場所にワープ", keys = "rshift+3", then_wait = 2 },
+  { note = "立った姿勢に戻す", stand = true },
+  { note = "視線を水平にする", look = 0 },
 ]

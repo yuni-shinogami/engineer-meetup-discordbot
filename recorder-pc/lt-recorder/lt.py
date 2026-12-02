@@ -197,6 +197,29 @@ def fresh_pose(after, timeout=4.0):
     raise UserError("VRChat のログに位置が出ていません（入室時のダイアログで「協力する」を選べているか確認してください）")
 
 
+# ワールド（RestrictedTeleportHotkeys）がゆにSub のときだけ 1 秒ごとに出す姿勢。
+# 上下の視線（度。上が +）と、頭の高さ ÷ 立ったときの目の高さ（立って 1 前後、しゃがみ・伏せで下がる）
+SUB_POSE_PATTERN = re.compile(r"^(\S+ \S+) .*\[YuniSub Pose\] ([-\d.]+),([-\d.]+)")
+
+
+def fresh_sub_pose(after, timeout=4.0):
+    """after より後に記録された (時刻, 上下の視線, 頭の高さの比) を待つ"""
+    logs = sorted(VRC_LOGS.glob("output_log_*.txt"), key=lambda p: p.stat().st_mtime)
+    deadline = time.time() + timeout
+    while logs and time.time() < deadline:
+        with open(logs[-1], "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 65536))
+            tail = f.read().decode("utf-8", errors="replace").splitlines()
+        for line in reversed(tail):
+            if m := SUB_POSE_PATTERN.match(line):
+                t = dt.datetime.strptime(m.group(1), "%Y.%m.%d %H:%M:%S")
+                if t > after:
+                    return t, float(m.group(2)), float(m.group(3))
+                break
+        time.sleep(0.2)
+    raise UserError("VRChat のログに姿勢が出ていません（ワールドが姿勢のログに対応しているか確認してください）")
+
+
 def angle_diff(target, current):
     return (target - current + 540) % 360 - 180
 
@@ -332,6 +355,30 @@ def osc_move(world_id, routes="routes"):
         osc.send_message("/usercamera/ShowUIInCamera", bool(step.get("show_ui", False)))
         time.sleep(2)
 
+    def sub_pose():
+        return fresh_sub_pose(dt.datetime.now().replace(microsecond=0))
+
+    def stand_up():
+        """伏せ・しゃがみを立ちに戻す。C（しゃがみ）と Z（伏せ）は押すたびに切り替わるので、頭の高さを見ながら押す"""
+        for _ in range(6):
+            ratio = sub_pose()[2]
+            log(f"  姿勢 頭の高さ {ratio:.2f}")
+            if ratio >= v.get("stand_ratio", 0.85):
+                return
+            desktop_input(keys="z" if ratio < v.get("prone_ratio", 0.45) else "c")
+            time.sleep(1.5)
+        raise UserError("立った姿勢に戻せませんでした")
+
+    def look(target, tolerance=1.5):
+        """上下の視線を target 度（上が +）に合わせる。マウスを上に動かすと上を向く"""
+        for _ in range(10):
+            err = target - sub_pose()[1]
+            log(f"  上下の視線 {target}° err={err:.1f}")
+            if abs(err) < tolerance:
+                return
+            desktop_input(dy=-round(err / v["mouse_deg_per_unit"]))
+        raise UserError("上下の視線を合わせられませんでした")
+
     done_path = ROOT / "route_done.json"
     done = load(done_path) if done_path.exists() else {}
     here = join_key()
@@ -353,6 +400,14 @@ def osc_move(world_id, routes="routes"):
             open_stream_camera(step)
         elif "walk" in step:
             walk(step["walk"])
+        elif "stand" in step:
+            stand_up()
+            # 伏せなどの once のキーは、立ちに戻したので次はまた押す
+            if done:
+                done.clear()
+                save(done_path, done)
+        elif "look" in step:
+            look(step["look"], step.get("tolerance", 1.5))
         elif "face" in step:
             face(step["face"], step.get("tolerance", 5))
         elif "aim_from_floor" in step:
@@ -457,6 +512,30 @@ def cmd_radio(p):
     return {"moved": moved, "scene": r["scene"]}
 
 
+def cmd_standby(p):
+    """ゆにSub を待機場所へ戻す（役割がないとき）。ワープして、立った姿勢・決まった向き・上下の視線にそろえる"""
+    location = p.get("location")
+    if location and not LOCATION_PATTERN.match(location):
+        raise UserError("インスタンスの形式が不正です")
+    if LATEST.exists() and load(Path(load(LATEST)["dir"]) / "session.json")["state"] == "recording":
+        raise UserError("LT を録画中です（録画を終えてから押してください）")
+    if not vrchat_running():
+        raise UserError("VRChat が起動していません（先に「サブアカウントで入る」を押してください）")
+    if hang := vrchat_hang():
+        raise UserError(f"{hang}。「🖥️ サブアカウントで入る」で起動し直してから、もう一度押してください")
+    here = current_location()
+    if not here:
+        raise UserError("VRChat がまだインスタンスに入っていません")
+    if location and here != location:
+        raise UserError("サブアカウントが別のインスタンスにいます（最新の「サブアカウントで入る」を押してください）")
+
+    moved = osc_move(here.split(":")[0], "standby_routes")
+    if not moved:
+        raise UserError("このワールドの待機場所の手順が登録されていません")
+    log(f"待機 {moved} {here}")
+    return {"moved": moved}
+
+
 def cmd_mark(p):
     for key in ("lt_id", "title"):
         if not isinstance(p.get(key), str) or not p[key].strip():
@@ -509,7 +588,8 @@ def cmd_status(p):
                       for c in s.get("clips", [])]}
 
 
-BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "mark": cmd_mark, "end": cmd_end, "stop": cmd_stop, "status": cmd_status}
+BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "standby": cmd_standby, "mark": cmd_mark, "end": cmd_end,
+                "stop": cmd_stop, "status": cmd_status}
 
 
 # ---------- 編集 ----------
