@@ -69,6 +69,10 @@ try {
   }
   $front = [VrcInput]::GetForegroundWindow() -eq $hwnd
   if (-not $front) { throw 'VRChat を前面にできませんでした' }
+  # 前の入力の Shift が VRChat で押されたままになることがあり、そのまま Esc を送ると Shift+Esc でセーフティモードが入る
+  # （2026-12-02 のラジオ準備で、rshift+2 の 8 秒後の esc で起きた）。押されていなくても害はないので、毎回離しておく
+  foreach ($vk in 0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3) { [VrcInput]::Key([byte]$vk, $true) }
+  Start-Sleep -Milliseconds 100
   if ($dx -or $dy) { [VrcInput]::Move($dx, $dy); Start-Sleep -Milliseconds 300 }
   if ($click) { [VrcInput]::Click() }
   if ($keys) { Send-Keys $keys }
