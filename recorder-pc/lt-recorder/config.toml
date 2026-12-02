@@ -125,22 +125,28 @@ spout_source = "Spout2 Capture"          # そのシーンの、ストリーム�
 name = "エンジニアの集会場_v3 ラジオブース"
 steps = [
   { note = "入室時のダイアログへの自動回答を待つ", wait_pose = 30 },
+  { note = "開いているカメラを閉じる", close_camera = true },
   # ワールドのギミック: ゆにSub が右Shift+2 でラジオブースへワープすると、すりガラス・配信中の表示・マイクゾーンがオンになる
   { note = "ラジオブースにワープ", keys = "rshift+2", then_wait = 3 },
+  # 伏せ・しゃがみや上下の視線はワープでは戻らず、カメラの高さと構図がずれるので、standby_routes と同じくそろえる
+  { note = "立った姿勢に戻す", stand = true },
   # カメラは開いたときの視線の先に出るので、向きをそろえてから開く
   { note = "カメラの向きをそろえる", face = 0, tolerance = 1.5 },   # 数度ずれると構図が横にずれるので細かく合わせる
+  { note = "視線を水平にする", look = 0, tolerance = 0.5 },
   { note = "ストリームカメラを開いて Spout に流す", stream_camera = true, zoom = 40, show_ui = true },
 ]
 
 # ゆにSub の待機場所（役割がないとき）。lt.py standby で実行する。書き方は routes と同じで、ほかに
 #   stand = true  伏せ・しゃがみを立ちに戻す（ワールドが出す頭の高さを見て C・Z を押す。基準は [vrchat] の stand_ratio・prone_ratio）
 #   look = 角度   上下の視線を合わせる（0 で水平、上が +）
+#   close_camera = true  開いているカメラを閉じる（開いているとマウスで視線や向きを合わせられない）
 # 左右の向きは、ワールドがワープするときに待機場所の向きにそろえる
 [standby_routes.wrld_585f45ea-c6a6-4ba5-ad6a-188dd822f574]
 name = "エンジニアの集会場_v3 待機場所"
 steps = [
   { note = "入室時のダイアログへの自動回答を待つ", wait_pose = 30 },
   # ワールドのギミック: ゆにSub が右Shift+3 で待機場所へワープする
+  { note = "開いているカメラを閉じる", close_camera = true },   # ラジオの後など
   { note = "待機場所にワープ", keys = "rshift+3", then_wait = 2 },
   { note = "立った姿勢に戻す", stand = true },
   { note = "視線を水平にする", look = 0 },
@@ -153,6 +159,7 @@ name = "エンジニアの集会場_v3 ペデスタルの設置場所"
 steps = [
   { note = "入室時のダイアログへの自動回答を待つ", wait_pose = 30 },
   # ワールドのギミック: ゆにSub が右Shift+4 でペデスタルの設置場所へワープする
+  { note = "開いているカメラを閉じる", close_camera = true },   # ラジオの後など
   { note = "設置場所にワープ", keys = "rshift+4", then_wait = 2 },
   { note = "立った姿勢に戻す", stand = true },
   # ペデスタルは視線の先から床へ伸びる弧の先に置かれる。水平だと奥の壁に当たって埋まり、-20° でも壁の根元、
