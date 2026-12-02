@@ -6,11 +6,17 @@ export interface InstanceInfo {
   shortName: string | null;
 }
 
+/**
+ * Group+ インスタンスを作る。
+ * queueEnabled を true にすると、満員のときに後から来た人が順番待ち（キュー）に並べる。
+ * 人数に余裕があるあいだは、並ばずにそのまま入れる。
+ */
 export async function createGroupPlusInstance(
   client: VRChatClient,
   worldId: string,
   groupId: string,
   region = 'jp',
+  queueEnabled = true,
 ): Promise<InstanceInfo> {
   const { http } = client;
   const resp = await http.post('/instances', {
@@ -19,7 +25,7 @@ export async function createGroupPlusInstance(
     region,
     ownerId: groupId,
     groupAccessType: 'plus',
-    queueEnabled: false,
+    queueEnabled,
   });
 
   if (resp.status !== 200) {

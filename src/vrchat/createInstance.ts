@@ -30,13 +30,17 @@ export async function createInstance(
   const worldId = env('WORLD_ID');
   const groupId = env('GROUP_ID');
   const region = env('INSTANCE_REGION', { required: false, default: 'jp' });
+  // 満員のときに順番待ちに並べるようにする。うまくいかなければ INSTANCE_QUEUE=false で前の動き（並べない）に戻せる
+  const queueEnabled = env('INSTANCE_QUEUE', { required: false, default: 'true' }).trim().toLowerCase() !== 'false';
   const subUserId = env('VRC_SUB_USER_ID');
 
   const stateFile = join(stateDir, 'latest.json');
 
   return withSession(async ({ client, user }) => {
-    const instance = await createGroupPlusInstance(client, worldId, groupId, region);
-    console.log(`[createInstance] created instance: ${instance.location} (short_name: ${instance.shortName})`);
+    const instance = await createGroupPlusInstance(client, worldId, groupId, region, queueEnabled);
+    console.log(
+      `[createInstance] created instance: ${instance.location} (short_name: ${instance.shortName}, queue: ${queueEnabled})`,
+    );
 
     const launchUrl = `https://vrchat.com/home/launch?worldId=${worldId}&instanceId=${instance.instanceId}`;
 

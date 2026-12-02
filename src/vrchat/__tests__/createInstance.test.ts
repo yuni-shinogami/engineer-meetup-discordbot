@@ -29,6 +29,8 @@ beforeEach(() => {
   process.env.WORLD_ID = 'wrld_1';
   process.env.GROUP_ID = 'grp_1';
   process.env.VRC_SUB_USER_ID = 'usr_sub';
+  delete process.env.INSTANCE_QUEUE;
+  delete process.env.INSTANCE_REGION;
 
   mocks.createGroupPlusInstance.mockResolvedValue({
     location: 'wrld_1:12345~group(grp_1)', instanceId: '12345', shortName: 'abcd',
@@ -45,6 +47,17 @@ beforeEach(() => {
 });
 
 describe('createInstance', () => {
+  it('既定では順番待ちを有効にしてインスタンスを作る', async () => {
+    await createInstance(true, '/state');
+    expect(mocks.createGroupPlusInstance).toHaveBeenCalledWith({}, 'wrld_1', 'grp_1', 'jp', true);
+  });
+
+  it('INSTANCE_QUEUE=false なら順番待ちを無効にする', async () => {
+    process.env.INSTANCE_QUEUE = 'false';
+    await createInstance(true, '/state');
+    expect(mocks.createGroupPlusInstance).toHaveBeenCalledWith({}, 'wrld_1', 'grp_1', 'jp', false);
+  });
+
   it('サブアカウントと追加の招待先に招待する', async () => {
     const result = await createInstance(true, '/state', {
       extraInvites: [{ userId: 'usr_operator', label: 'あなた' }],
