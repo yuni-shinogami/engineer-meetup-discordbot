@@ -119,8 +119,10 @@ describe('handleJoinSubButton', () => {
     joinThenWait(cb => cb(null, Buffer.from('入室しました: 21:21:59\r\n'), Buffer.from('')));
     const i = interaction();
 
-    await handleJoinSubButton(i, ['45350']);
+    const joined = await handleJoinSubButton(i, ['45350']);
 
+    // 入れたインスタンスを返し、続き（ペデスタル・待機場所）に使えるようにする
+    expect(joined).toBe(LOCATION);
     expect(mocks.execFile).toHaveBeenCalledTimes(2);
     expect(i.editReply).toHaveBeenNthCalledWith(1, expect.stringContaining('入室を確認しています'));
     expect(i.editReply).toHaveBeenLastCalledWith(expect.stringMatching(/✅ .*入りました（21:21:59）/));
@@ -130,7 +132,7 @@ describe('handleJoinSubButton', () => {
     joinThenWait(cb => cb(new Error('Command failed'), Buffer.from(''), powershellError('timeout after 180s')));
     const i = interaction();
 
-    await handleJoinSubButton(i, ['45350']);
+    expect(await handleJoinSubButton(i, ['45350'])).toBeNull();
 
     expect(i.editReply).toHaveBeenLastCalledWith(expect.stringMatching(/⚠️ .*確認できませんでした: timeout after 180s\n.*もう一度/));
   });
