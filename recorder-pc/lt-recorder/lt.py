@@ -328,6 +328,8 @@ def osc_move(world_id, routes="routes"):
             time.sleep(2)
         osc.send_message("/usercamera/Zoom", float(step.get("zoom", 45)))
         osc.send_message("/usercamera/Streaming", True)
+        # カメラのマスクの「UI 表示」。メニューからでも変えられるが、ページをめくる必要があるので OSC で送る
+        osc.send_message("/usercamera/ShowUIInCamera", bool(step.get("show_ui", False)))
         time.sleep(2)
 
     done_path = ROOT / "route_done.json"
