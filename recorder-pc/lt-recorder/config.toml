@@ -110,7 +110,8 @@ steps = [
 scene = "エンジニア集会アフターラジオ"   # OBS のラジオ用のシーン
 spout_source = "Spout2 Capture"          # そのシーンの、ストリームカメラの Spout の取り込み
 
-# ワールドごとの手順（書き方は routes と同じ。stream_camera = true でストリームカメラを開く、zoom はその画角）
+# ワールドごとの手順（書き方は routes と同じ。stream_camera = true でストリームカメラを開く、zoom はその画角、
+# show_ui = true でカメラのマスクの「UI 表示」をオンにする）
 [radio_routes.wrld_585f45ea-c6a6-4ba5-ad6a-188dd822f574]
 name = "エンジニアの集会場_v3 ラジオブース"
 steps = [
@@ -119,5 +120,5 @@ steps = [
   { note = "ラジオブースにワープ", keys = "rshift+2", then_wait = 3 },
   # カメラは開いたときの視線の先に出るので、向きをそろえてから開く
   { note = "カメラの向きをそろえる", face = 0, tolerance = 1.5 },   # 数度ずれると構図が横にずれるので細かく合わせる
-  { note = "ストリームカメラを開いて Spout に流す", stream_camera = true, zoom = 40 },
+  { note = "ストリームカメラを開いて Spout に流す", stream_camera = true, zoom = 40, show_ui = true },
 ]
