@@ -297,13 +297,31 @@ def find_cursor(img):
     return int(x) + pad, int(y) + pad, float(score[y, x])
 
 
+def ui_mode(img):
+    """左上のデスクトップ HUD で、今の操作の状態を見分ける。メニューが開いていると「Esc」、カメラなどでカーソルを
+    出しているときは「Tab」のアイコンが緑になる（12/3 の実測: 緑の割合 0.38・0.18、閉じていれば 0）。
+    カーソルの形で見分けると、アバターの服などを見間違えることがあった。"menu" / "cursor" / None を返す"""
+    import numpy as np
+
+    def teal(x0, y0, x1, y1):
+        return float((np.abs(img[y0:y1, x0:x1].astype(int) - CURSOR_COLOR).sum(2) < 120).mean())
+    if teal(36, 40, 86, 110) > 0.1:
+        return "menu"
+    if teal(172, 40, 224, 110) > 0.05:
+        return "cursor"
+    return None
+
+
 def click_menu(c, target, label, tolerance=4):
     """メニューの target（VRChat の画面 1920x1080 の座標）を押す。マウスを動かした量どおりにカーソルが動くとは限らない
     （大きいメニューの中では 1 割ほど行き過ぎる）ので、画面でカーソルを探し、target に着いたのを確かめてから押す。
     カーソルが見つからなければ押さずに止める（買い物の画面などを押さないように）"""
     v = CFG["vrchat"]
     for _ in range(6):
-        x, y, score = find_cursor(vrchat_frame(c))
+        img = vrchat_frame(c)
+        if ui_mode(img) != "menu":
+            raise UserError(f"メニューが開いていません（「{label}」を押す前）")
+        x, y, score = find_cursor(img)
         if score < 0.8:
             raise UserError(f"メニューのカーソルが見つかりません（「{label}」を押す前）")
         dx, dy = target[0] - x, target[1] - y
@@ -394,20 +412,21 @@ def osc_move(world_id, routes="routes"):
 
     def open_menu(points):
         """Esc でメニューを開き、[vrchat] の points（ボタンの座標の名前）を順に押す。
-        カメラが開いているときの Esc はメニューを開かずにカメラを閉じるので、カーソルが出ていなければもう一度押す。
-        メニューや設定の画面が開いたままだと、押す画面がずれるので、先に Esc で閉じきってから開く"""
+        メニューやカメラが開いたままだと押す画面がずれるので、先に Esc で閉じきってから開く
+        （カメラが開いているときの Esc は、メニューを開かずにカメラを閉じる）"""
         for _ in range(3):
-            if find_cursor(vrchat_frame(c))[2] < 0.8:
+            mode = ui_mode(vrchat_frame(c))
+            if mode is None:
                 break
-            log("  メニューが開いたままなので Esc で閉じる")
+            log(f"  {'メニュー' if mode == 'menu' else 'カメラなど'}が開いたままなので Esc で閉じる")
             desktop_input(keys="esc")
             time.sleep(1.5)
-        for _ in range(2):
-            desktop_input(keys="esc")
-            time.sleep(2)
-            if find_cursor(vrchat_frame(c))[2] >= 0.8:
-                break
-            log("  メニューが開いていないので、もう一度 Esc を押す")
+        else:
+            raise UserError("メニューやカメラを閉じられませんでした")
+        desktop_input(keys="esc")
+        time.sleep(2)
+        if ui_mode(vrchat_frame(c)) != "menu":
+            raise UserError("Esc でメニューが開きませんでした")
         for name in points:
             click_menu(c, v[name], name)
 
@@ -445,7 +464,7 @@ def osc_move(world_id, routes="routes"):
             log(f"  上下の視線 {target}° err={err:.1f}")
             if abs(err) < tolerance:
                 return
-            desktop_input(dy=-round(err / v["mouse_deg_per_unit"]))
+            desktop_input(dy=-round(err / v["mouse_pitch_deg_per_unit"]))
         raise UserError("上下の視線を合わせられませんでした")
 
     done_path = ROOT / "route_done.json"
@@ -471,8 +490,8 @@ def osc_move(world_id, routes="routes"):
             walk(step["walk"])
         elif "menu" in step:
             open_menu(step["menu"])
-            # 押した後にメニューが閉じることもあるので、まだ開いている（カーソルが出ている）ときだけ Esc で閉じる
-            if step.get("close", True) and find_cursor(vrchat_frame(c))[2] >= 0.8:
+            # 押した後にメニューが閉じることもあるので、まだ開いているときだけ Esc で閉じる
+            if step.get("close", True) and ui_mode(vrchat_frame(c)) == "menu":
                 desktop_input(keys="esc")
                 time.sleep(1)
         elif "stand" in step:
