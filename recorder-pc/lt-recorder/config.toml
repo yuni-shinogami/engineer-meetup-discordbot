@@ -155,7 +155,9 @@ steps = [
   # ワールドのギミック: ゆにSub が右Shift+4 でペデスタルの設置場所へワープする
   { note = "設置場所にワープ", keys = "rshift+4", then_wait = 2 },
   { note = "立った姿勢に戻す", stand = true },
-  { note = "視線を水平にする", look = 0 },
+  # ペデスタルは視線の先から床へ伸びる弧の先に置かれる。水平だと奥の壁に当たって埋まり、-20° でも壁の根元、
+  # -40° は近すぎて置けない（12/3 の実測）。-30° で手前の床に置ける
+  { note = "ペデスタルを置く方へ視線を下げる", look = -30 },
   { note = "グループのページからペデスタルを出す", menu = ["menu_group_tab", "menu_group_item", "menu_group_share", "menu_group_pedestal",
                                                             "menu_pedestal_until_leave", "menu_pedestal_confirm"] },
   # 「確認」の後は置く位置を選ぶ画面になり、視線の先から床へ伸びる弧の先に置かれる（Esc で取り消し）

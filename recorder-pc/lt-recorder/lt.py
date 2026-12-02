@@ -299,15 +299,16 @@ def find_cursor(img):
 
 def ui_mode(img):
     """左上のデスクトップ HUD で、今の操作の状態を見分ける。メニューが開いていると「Esc」、カメラなどでカーソルを
-    出しているときは「Tab」のアイコンが緑になる（12/3 の実測: 緑の割合 0.38・0.18、閉じていれば 0）。
-    カーソルの形で見分けると、アバターの服などを見間違えることがあった。"menu" / "cursor" / None を返す"""
+    出しているときは「Tab」の文字の箱が緑で塗られる（12/3 の実測: 緑の割合 0.84・0.22、閉じていれば 0）。
+    カーソルの形で見分けるとアバターの服などを、アイコン全体で見分けると半透明の HUD に透けた景色（タグの入力パネル）を
+    見間違えたので、文字の箱だけを見る。"menu" / "cursor" / None を返す"""
     import numpy as np
 
     def teal(x0, y0, x1, y1):
         return float((np.abs(img[y0:y1, x0:x1].astype(int) - CURSOR_COLOR).sum(2) < 120).mean())
-    if teal(36, 40, 86, 110) > 0.1:
+    if teal(40, 86, 82, 104) > 0.5:
         return "menu"
-    if teal(172, 40, 224, 110) > 0.05:
+    if teal(178, 86, 220, 104) > 0.1:
         return "cursor"
     return None
 
