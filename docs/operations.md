@@ -47,6 +47,7 @@ npm install
 | `WORLD_ID` | インスタンスを作成するワールドの ID |
 | `GROUP_ID` / `TEST_GROUP_ID` | 本番／テスト用の VRChat グループ ID |
 | `INSTANCE_REGION` | インスタンスのリージョン（任意、デフォルト `jp`） |
+| `INSTANCE_QUEUE` | 満員のときに順番待ちに並べるか（任意、デフォルト `true`。`false` で並べない） |
 | `VRC_LAUNCHER_SSH_TARGET` / `VRC_LAUNCHER_SSH_KEY` | 「サブアカウントで入る」ボタンで VRChat を起動する PC の SSH 接続先（`ユーザー名@ホスト`）と秘密鍵のパス（任意、両方そろったときだけボタンを出す）。接続先ではこの鍵を `authorized_keys` の `command=` で起動スクリプトに固定し、Bot からは location だけを送る |
 | `LT_RECORDER_SSH_KEY` / `LT_RECORDER_SSH_TARGET` | 「LT録画開始」ボタンで録画する PC の秘密鍵のパスと SSH 接続先（任意。接続先の既定は `VRC_LAUNCHER_SSH_TARGET`、鍵があるときだけボタンを出す）。入室用とは別の鍵にし、接続先ではこの鍵を `authorized_keys` の `command=` で録画スクリプトに固定する |
 | `VRCEVE_SSH_KEY` / `VRCEVE_SSH_TARGET` | VRChat イベントカレンダーに登録するデスクトップ VM の秘密鍵のパスと SSH 接続先（任意。両方そろっているときだけ、開催確認の YES で登録し、NO で削除する）。接続先ではこの鍵を `authorized_keys` の `command=` で `browser-desktop/vrceve/request.sh` に固定する |

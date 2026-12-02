@@ -61,6 +61,20 @@ describe('createGroupPlusInstance', () => {
     expect(post).toHaveBeenCalledWith('/instances', expect.objectContaining({ region: 'us' }));
   });
 
+  it('既定では順番待ちを有効にしてリクエストする', async () => {
+    const { client, post } = makeClient(async () => ({ status: 200, data: { location: 'l', instanceId: 'i' } }));
+
+    await createGroupPlusInstance(client, 'wrld_1', 'grp_1');
+    expect(post).toHaveBeenCalledWith('/instances', expect.objectContaining({ queueEnabled: true, groupAccessType: 'plus' }));
+  });
+
+  it('順番待ちを無効にもできる', async () => {
+    const { client, post } = makeClient(async () => ({ status: 200, data: { location: 'l', instanceId: 'i' } }));
+
+    await createGroupPlusInstance(client, 'wrld_1', 'grp_1', 'jp', false);
+    expect(post).toHaveBeenCalledWith('/instances', expect.objectContaining({ queueEnabled: false }));
+  });
+
   it('ステータスが200以外ならエラーを投げる', async () => {
     const { client } = makeClient(async () => ({ status: 400, data: { error: 'bad request' } }));
     await expect(createGroupPlusInstance(client, 'wrld_1', 'grp_1')).rejects.toThrow('インスタンス作成失敗 (400)');
