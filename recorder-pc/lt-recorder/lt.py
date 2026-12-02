@@ -487,6 +487,10 @@ def osc_move(world_id, routes="routes"):
             set_canvas(step)
         elif "stream_camera" in step:
             open_stream_camera(step)
+        elif "close_camera" in step:
+            # カメラが開いているとマウスはカメラのカーソルを動かし、視線や向きを合わせられないので先に閉じる
+            osc.send_message("/usercamera/Mode", 0)
+            time.sleep(1)
         elif "walk" in step:
             walk(step["walk"])
         elif "menu" in step:
