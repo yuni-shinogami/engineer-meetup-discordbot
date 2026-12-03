@@ -5,13 +5,13 @@ Bot から SSH で操作する録画 PC（Windows のゲーミングノート）
 | フォルダ | 置き場所 | 役割 |
 | --- | --- | --- |
 | `vrc-launcher/` | `C:\ProgramData\vrc-launcher\` | 「🖥️ サブアカウントで入る」: VRChat をデスクトップモードで起動してインスタンスに入り、ログで入室を確かめる |
-| `lt-recorder/` | `C:\ProgramData\lt-recorder\` | 「LT録画」: OBS で録画 → LT ごとに編集・サムネイル作成 → YouTube に非公開でアップロード |
+| `lt-recorder/` | `C:\ProgramData\lt-recorder\` | 「LT録画」: OBS で録画 → LT ごとに編集・サムネイル作成 → YouTube に非公開でアップロード。「🔴 配信開始」: OBS のいまのシーンを YouTube に限定公開でライブ配信 |
 
 ## しくみ
 
 - Bot の鍵は、録画 PC の `administrators_authorized_keys` の `command=` で、実行できるスクリプトを 1 つに固定しています（[`authorized_keys.example`](authorized_keys.example)）。Bot が送った文字列は `SSH_ORIGINAL_COMMAND` で受け取ります。
   - `vrc-launcher/Request-Join.ps1`: インスタンスを `request.txt` に書いてタスク `VRChat-Join` を起動する。`wait <インスタンス>` で入室の完了を待つ
-  - `lt-recorder/Request-Recorder.ps1`: `start` / `mark` / `end` / `stop` / `status` を `lt.py` に渡し、JSON 1 行で返す
+  - `lt-recorder/Request-Recorder.ps1`: `start` / `mark` / `end` / `stop` / `status`（録画）、`radio` / `standby` / `pedestal`（サブアカウントを動かす）、`live` / `endlive`（YouTube ライブ）を `lt.py` に渡し、JSON 1 行で返す
 - SSH のセッションから起動したプログラムはデスクトップに出ないので、画面が要る処理はタスクスケジューラのタスクで、ログイン中のデスクトップで動かします。
   - `VRChat-Join` → `vrc-launcher/Join-VRChat.ps1`
   - `LT-Recorder-Click` → `lt-recorder/Click-VRChat.ps1`（VRChat の視線を動かしてクリック・キー入力）
@@ -53,6 +53,8 @@ Bot から SSH で操作する録画 PC（Windows のゲーミングノート）
    [`youtube-gateway.example.toml`](lt-recorder/youtube-gateway.example.toml) を `lt-recorder/youtube-gateway.toml` にコピーして、ゲートウェイの URL・発行されたトークン・アカウント名を書き、`lt.py youtube-check` でチャンネル名が出ることを確かめる
    - ゲートウェイには、この PC から `POST`・`PUT /<アカウント>/upload/youtube/v3/videos`、`POST /<アカウント>/upload/youtube/v3/thumbnails/set`、`GET /<アカウント>/youtube/v3/channels` を許してもらう
    - `youtube-gateway.toml` はリポジトリに入れない（`.gitignore` 済み）。置いていなければ編集までで止まる
+   - 「🔴 配信開始」（ライブ配信）も使うなら、さらに `GET`・`POST /<アカウント>/youtube/v3/liveStreams`、`GET`・`POST /<アカウント>/youtube/v3/liveBroadcasts`、`POST /<アカウント>/youtube/v3/liveBroadcasts/bind` を許してもらう。アカウントの認可のスコープは `youtube.upload` では足りず、`https://www.googleapis.com/auth/youtube` が要る。チャンネルでライブ配信を有効にしておく（初回は有効になるまで最大 24 時間かかる）
+   - 配信キーは `config.toml` の `[live] stream_title` の名前のものを使い回し、無ければ作る。配信のあいだだけ OBS の配信先をそのキーにして、「⏹ 配信終了」で元の設定に戻す
 
 ## 書き換えるときの注意
 

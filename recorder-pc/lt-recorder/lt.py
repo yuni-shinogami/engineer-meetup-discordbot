@@ -7,6 +7,8 @@ Bot からは Request-Recorder.ps1 経由で呼ばれ、結果を JSON 1 行で�
   end    {}                                             区切り（ここから次の mark までは捨てる）
   stop   {}                                             録画停止（編集・アップロードは pipeline タスクが続ける）
   status {}                                             最新セッションの状態
+  live   {"title": "...", "description": "..."}         集会のチャンネルに限定公開の枠を作り、OBS でいまのシーンの配信を始める
+  endlive {}                                            配信を止め（枠は自動で終わる）、OBS の配信先を元に戻す
 
 手で使うもの:
   pipeline <セッション>   編集 → アップロード（タスク LT-Recorder-Pipeline から呼ばれる）
@@ -21,6 +23,7 @@ ROOT = Path(__file__).resolve().parent
 CFG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
 OUT = Path(os.path.expandvars(CFG["output"]["dir"]))
 LATEST = OUT / "latest.json"
+LIVE = OUT / "live.json"   # 「🔴 配信開始」で作った枠と、配信を始める前の OBS の配信先
 VRC_LOGS = Path(os.environ["USERPROFILE"]) / "AppData/LocalLow/VRChat/VRChat"
 ARCHIVE_POLICIES = ("public", "unlisted", "none")
 LOCATION_PATTERN = re.compile(r"^wrld_[0-9a-f-]{36}:[A-Za-z0-9]+(~[A-Za-z]+\([A-Za-z0-9_.-]+\))*$")
@@ -660,6 +663,71 @@ def cmd_pedestal(p):
     return {"moved": moved}
 
 
+def cmd_live(p):
+    """集会のチャンネルに限定公開のライブ枠を作り、OBS の配信先をその配信キーにして、いま出しているシーンのまま配信を始める。
+    枠は自動開始・自動終了にしてあるので、映像が届くとライブになり、OBS の配信を止めると終わる"""
+    title = str(p.get("title", "")).strip()[:100]
+    if not title:
+        raise UserError("タイトルがありません")
+    if "<" in title or ">" in title:
+        raise UserError("タイトルに < と > は使えません（YouTube が受け付けません）")
+    g = gateway()
+    if g is None:
+        raise UserError(f"{GATEWAY_FILE.name} が無いので配信できません")
+    c = obs()
+    if c.get_stream_status().output_active:
+        raise UserError("OBS がすでに配信中です")
+
+    stream = live_stream(g)
+    info = stream["cdn"]["ingestionInfo"]
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    b = yt_json(g, "POST", "/youtube/v3/liveBroadcasts?part=snippet,status,contentDetails", {
+        "snippet": {"title": title, "description": str(p.get("description", ""))[:500], "scheduledStartTime": now},
+        "status": {"privacyStatus": CFG["live"]["privacy"], "selfDeclaredMadeForKids": False},
+        "contentDetails": {"enableAutoStart": True, "enableAutoStop": True},
+    }, "ライブ枠の作成")
+    yt_json(g, "POST", f"/youtube/v3/liveBroadcasts/bind?id={b['id']}&part=id&streamId={stream['id']}", None,
+            "配信キーとの紐付け")
+
+    # 手で配信するときの設定を壊さないよう、元の配信先を覚えておき、endlive で戻す
+    prev = c.get_stream_service_settings()
+    save(LIVE, {"video_id": b["id"], "title": title, "started": dt.datetime.now().isoformat(timespec="seconds"),
+                "prev_service": {"type": prev.stream_service_type, "settings": prev.stream_service_settings}})
+    c.set_stream_service_settings("rtmp_custom", {"server": info["ingestionAddress"], "key": info["streamName"]})
+    c.start_stream()
+    scene = c.get_current_program_scene().current_program_scene_name
+    log(f"配信開始 {b['id']} {scene}")
+
+    # 映像が届いてしばらくすると自動でライブになる。なるまで少し待って、なったかどうかを返す
+    deadline = time.time() + CFG["live"]["wait_live"]
+    state = None
+    while time.time() < deadline:
+        time.sleep(5)
+        items = yt_json(g, "GET", f"/youtube/v3/liveBroadcasts?part=status&id={b['id']}", None, "枠の状態の確認").get("items")
+        state = items[0]["status"]["lifeCycleStatus"] if items else None
+        if state == "live":
+            break
+    return {"video_id": b["id"], "scene": scene, "state": state}
+
+
+def cmd_endlive(p):
+    c = obs()
+    st = c.get_stream_status()
+    if not st.output_active:
+        raise UserError("OBS は配信していません")
+    c.stop_stream()
+    live = load(LIVE) if LIVE.exists() else {}
+    # 配信が止まりきるまでは配信先を変えられないので、止まるのを待ってから戻す
+    deadline = time.time() + 30
+    while c.get_stream_status().output_active and time.time() < deadline:
+        time.sleep(1)
+    if prev := live.pop("prev_service", None):
+        c.set_stream_service_settings(prev["type"], prev["settings"])
+        save(LIVE, live)
+    log(f"配信終了 {live.get('video_id')}")
+    return {"video_id": live.get("video_id"), "duration": fmt(st.output_duration / 1000)}
+
+
 def cmd_mark(p):
     for key in ("lt_id", "title"):
         if not isinstance(p.get(key), str) or not p[key].strip():
@@ -713,7 +781,7 @@ def cmd_status(p):
 
 
 BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "standby": cmd_standby, "pedestal": cmd_pedestal, "mark": cmd_mark, "end": cmd_end,
-                "stop": cmd_stop, "status": cmd_status}
+                "stop": cmd_stop, "status": cmd_status, "live": cmd_live, "endlive": cmd_endlive}
 
 
 # ---------- 編集 ----------
@@ -1123,6 +1191,32 @@ def set_thumbnail(g, video_id, thumb):
                              Path(thumb).read_bytes(), {"Content-Type": ctype})
     if status != 200:
         raise yt_error("サムネイルの設定", status, res)
+
+
+def yt_json(g, method, path, body, what):
+    """JSON を送って JSON を受け取る呼び出し（ライブ配信の API）"""
+    data = json.dumps(body).encode() if body is not None else None
+    status, _, res = yt_call(g, method, path, data, {"Content-Type": "application/json"} if data else None)
+    if status == 403 and b"insufficient" in res.lower():
+        raise UserError(f"{what}に失敗しました。youtube-gateway の集会のアカウントにライブ配信の権限（youtube スコープ）がありません")
+    if status not in (200, 204):
+        raise yt_error(what, status, res)
+    return json.loads(res) if res else {}
+
+
+def live_stream(g):
+    """OBS に設定する配信キー（liveStream）。[live] stream_title の名前のものを使い回し、無ければ作る"""
+    name = CFG["live"]["stream_title"]
+    res = yt_json(g, "GET", "/youtube/v3/liveStreams?part=id,snippet,cdn&mine=true&maxResults=50", None, "配信キーの確認")
+    for item in res.get("items", []):
+        if item["snippet"]["title"] == name:
+            return item
+    log(f"配信キー「{name}」を作成")
+    return yt_json(g, "POST", "/youtube/v3/liveStreams?part=snippet,cdn,contentDetails", {
+        "snippet": {"title": name},
+        "cdn": {"ingestionType": "rtmp", "resolution": "variable", "frameRate": "variable"},
+        "contentDetails": {"isReusable": True},
+    }, "配信キーの作成")
 
 
 def channel_name(g):

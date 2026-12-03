@@ -22,12 +22,22 @@ import {
   LT_REC_STOP_BUTTON,
   LT_REC_STOP_CONFIRM,
 } from './lt-recorder';
+import {
+  handleLiveEndButton,
+  handleLiveEndConfirm,
+  handleLiveStartButton,
+  handleLiveStartModal,
+  LIVE_END_BUTTON,
+  LIVE_END_CONFIRM,
+  LIVE_START_BUTTON,
+  LIVE_START_MODAL,
+} from './live';
 import { handleInviteMeButton, VRC_INVITE_ME_BUTTON } from './vrc-invite';
 import { VRC_JOIN_SUB_BUTTON } from './vrc-launcher';
 
 /**
  * VRChat のインスタンス作成・招待・アカウント登録と、/create-instance の結果に付くボタン
- * （サブアカウントで入る・自分に招待・LT 録画・ラジオ準備・待機場所・ペデスタル）。
+ * （サブアカウントで入る・自分に招待・LT 録画・ラジオ準備・待機場所・ペデスタル・YouTube ライブ）。
  * 「サブアカウントで入る」は、入室を確かめたら続けてペデスタルを出し、待機場所へ移す。
  */
 export const instanceFeature: BotFeature = {
@@ -47,5 +57,11 @@ export const instanceFeature: BotFeature = {
     [LT_REC_STATUS_BUTTON]: handleLtRecordStatusButton,
     [LT_REC_STOP_BUTTON]: handleLtRecordStopButton,
     [LT_REC_STOP_CONFIRM]: handleLtRecordStopConfirm,
+    [LIVE_START_BUTTON]: handleLiveStartButton,
+    [LIVE_END_BUTTON]: handleLiveEndButton,
+    [LIVE_END_CONFIRM]: handleLiveEndConfirm,
+  },
+  modals: {
+    [LIVE_START_MODAL]: handleLiveStartModal,
   },
 };

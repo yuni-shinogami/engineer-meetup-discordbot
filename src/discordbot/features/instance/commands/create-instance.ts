@@ -3,6 +3,7 @@ import { config } from '../../../config';
 import { storage } from '../../../storage';
 import { vrcLinkStore } from '../vrc-links';
 import { isVrcLauncherConfigured, joinSubButton } from '../vrc-launcher';
+import { liveStartButton } from '../live';
 import { isLtRecorderConfigured, ltRecordStartButton, pedestalButton, radioPrepButton, standbyButton } from '../lt-recorder';
 import { describeInvites, inviteMeButton } from '../vrc-invite';
 import { requireOperatorRole, formatError } from '../../../shared/interaction';
@@ -56,8 +57,10 @@ export async function handleCreateInstanceCommand(interaction: ChatInputCommandI
       ...(isVrcLauncherConfigured() ? [joinSubButton(result.location)] : []),
       ...(isLtRecorderConfigured() ? [ltRecordStartButton(result.location, isProd), radioPrepButton(result.location)] : []),
     ];
-    // ボタンは 1 行 5 個まで。サブアカウントを動かすボタンは 2 行目に置く
-    const subButtons = isLtRecorderConfigured() ? [standbyButton(result.location), pedestalButton(result.location)] : [];
+    // ボタンは 1 行 5 個まで。サブアカウントを動かすボタンと配信のボタンは 2 行目に置く
+    const subButtons = isLtRecorderConfigured()
+      ? [standbyButton(result.location), pedestalButton(result.location), liveStartButton()]
+      : [];
     await interaction.editReply({
       content: lines.join('\n'),
       components: [buttons, subButtons]

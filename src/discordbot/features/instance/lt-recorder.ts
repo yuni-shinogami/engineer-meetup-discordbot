@@ -41,6 +41,8 @@ const EVENT_NAME = 'エンジニア集会';
 const START_TIMEOUT_MS = 150_000;
 /** pedestal はメニューのボタンを 6 つ、カーソルを確かめながら押すので 2 分ほどかかる（12/3 の実測）。 */
 const PEDESTAL_TIMEOUT_MS = 300_000;
+/** live は OBS の起動待ち（最長 90 秒）・枠の作成・ライブになるまでの待ち（60 秒）を含むので、さらに長めに待つ。 */
+const LIVE_TIMEOUT_MS = 240_000;
 const SSH_TIMEOUT_MS = 30_000;
 
 /** 録画終了後、編集とアップロードの完了を見に行く間隔と打ち切り。 */
@@ -56,7 +58,7 @@ const HANG_ADVICE = '「⏹ 録画終了」で録画を止め、「🖥️ サ�
 /** ボタンは 1 行 5 個まで。登壇者ボタンは 3 行まで使い、残りの 1 行を操作ボタンに充てる。 */
 const MAX_LT_BUTTONS = 15;
 
-type RecorderVerb = 'start' | 'radio' | 'standby' | 'pedestal' | 'mark' | 'end' | 'stop' | 'status';
+type RecorderVerb = 'start' | 'radio' | 'standby' | 'pedestal' | 'mark' | 'end' | 'stop' | 'status' | 'live' | 'endlive';
 /** `edited` は YouTube を認可する前の終点（切り出しまで済み、アップロードはしていない）。 */
 type RecorderState = 'recording' | 'processing' | 'edited' | 'uploading' | 'done' | 'error';
 
@@ -110,6 +112,7 @@ export function callRecorder<T = Record<string, unknown>>(
   ];
   const timeout = verb === 'pedestal'
     ? PEDESTAL_TIMEOUT_MS
+    : verb === 'live' ? LIVE_TIMEOUT_MS
     : verb === 'start' || verb === 'radio' || verb === 'standby' ? START_TIMEOUT_MS : SSH_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     execFile('ssh', args, { timeout, encoding: 'buffer' }, (error, stdout, stderr) => {
@@ -309,7 +312,7 @@ export function watchRecording(channel: SendableChannels, session: string): void
 /**
  * エンジニア集会アフターラジオの準備。サブアカウントをラジオブースへワープさせ（ワールドがすりガラス・配信中の表示・
  * マイクゾーンをオンにする）、ストリームカメラを開いて Spout に流し、録画 PC の OBS をラジオのシーンにする。
- * 配信を始めるのは人（OBS の「配信開始」）。
+ * 配信を始めるのは人（OBS の「配信開始」か、限定公開のライブなら「🔴 配信開始」ボタン）。
  */
 export async function handleRadioPrepButton(interaction: ButtonInteraction, args: string[]) {
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
@@ -330,7 +333,8 @@ export async function handleRadioPrepButton(interaction: ButtonInteraction, args
     const result = await callRecorder<{ moved: string; scene: string }>('radio', { location: latest.location });
     await interaction.editReply([
       `📻 ラジオの準備ができました（${result.moved}）。`,
-      `録画 PC の OBS をシーン「${result.scene}」にしています。構図をプレビューで確かめてから、OBS で配信を開始してください。`,
+      `録画 PC の OBS をシーン「${result.scene}」にしています。構図をプレビューで確かめてから、OBS で配信を開始してください`
+        + '（集会のチャンネルに限定公開で配信するなら「🔴 配信開始」）。',
     ].join('\n'));
   } catch (error) {
     console.error('handleRadioPrepButton failed:', error);
