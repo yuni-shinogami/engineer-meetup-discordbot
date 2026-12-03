@@ -729,8 +729,7 @@ def ensure_input(c, scene, name, kind, settings):
 def build_live_scene(c, title):
     """OBS に、編集した LT 動画の本編と同じレイアウトの配信用シーンを作る（毎回、今の設定で置き直す）。
     4 アングルの配信用画面から、スライド（[edit.panes] slide）を左上の大きな領域に、登壇者（speaker）を右下に置き、
-    右の帯にロゴと QR（X と Discord を交互）、下の帯に配信のタイトルを重ねる。BGM はラジオと同じソースを置く（音量も共有）。
-    スライドには動画と同じ色補正を掛ける
+    右の帯にロゴと QR（X と Discord を交互）、下の帯に配信のタイトルを重ねる。スライドには動画と同じ色補正を掛ける
     （フィルタはソースごとなので、スライドだけ入れ子のシーンにして、そのシーンに掛ける）"""
     live = CFG["live"]
     scene, slide_scene = live["scene"], f"{live['scene']} スライド"
@@ -773,11 +772,6 @@ def build_live_scene(c, title):
                                        "boundsHeight": SPEAKER_Y})
     if audio:
         place(c, scene, audio, {"positionX": 0, "positionY": 0, "boundsWidth": 1, "boundsHeight": 1})
-    if bgm := live.get("bgm"):
-        if bgm in [i["inputName"] for i in c.get_input_list().inputs]:
-            place(c, scene, bgm, {"positionX": 0, "positionY": 0, "boundsWidth": 1, "boundsHeight": 1})
-        else:
-            log(f"BGM のソース「{bgm}」が OBS に無いので、BGM なしで配信する")
     c.set_current_program_scene(scene)
     return scene
 
