@@ -4,11 +4,11 @@ import { env } from './internal/util';
 import { createClient } from './api/client';
 import { currentUser, AuthError } from './api/auth';
 import { postToGroup } from './actions/groupPost';
-import { LatestState } from './internal/state';
+import { LatestState, latestFileName } from './internal/state';
 export { AuthError };
 
 export async function postGroupAnnouncement(isProd: boolean, stateDir: string): Promise<void> {
-  const stateFile = join(stateDir, 'latest.json');
+  const stateFile = join(stateDir, latestFileName(isProd));
 
   let state: LatestState;
   try {

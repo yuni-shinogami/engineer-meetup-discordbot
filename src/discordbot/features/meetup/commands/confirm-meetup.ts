@@ -45,7 +45,7 @@ export async function handleConfirmMeetupButton(interaction: ButtonInteraction) 
   }
 
   // 事前告知の時刻（木19時）を過ぎてから YES になった週は自動投稿が走らないので、その場で投稿を促す
-  const isLate = isYes && storage.preAnnounceMissed && !storage.preAnnouncePostUrl;
+  const isLate = isYes && storage.preAnnounceMissed && !storage.announcement(isProd).preAnnouncePostUrl;
 
   const answer = isYes ? 'YES (開催する)' : 'NO (開催しない)';
   const result = !isYes
@@ -100,8 +100,8 @@ export async function handleLatePreAnnounceButton(interaction: ButtonInteraction
   // ボタンを押すまでの間に NO へ変えた、/pre-announce で手動投稿した、といった場合に二重投稿しない
   const skipReason = !storage.isScheduled
     ? '今週の開催予定が取り消されているため投稿しませんでした。'
-    : storage.preAnnouncePostUrl
-      ? `事前告知は投稿済みです。\n${storage.preAnnouncePostUrl}`
+    : storage.announcement(isProd).preAnnouncePostUrl
+      ? `事前告知は投稿済みです。\n${storage.announcement(isProd).preAnnouncePostUrl}`
       : null;
   if (skipReason) {
     await interaction.update({ content: `${base}\n\nℹ️ ${skipReason}`, components: [] });
@@ -115,8 +115,8 @@ export async function handleLatePreAnnounceButton(interaction: ButtonInteraction
   // 結果（投稿 URL・失敗・LT 告知）は定期実行と同じく運営チャンネルに流れる
   await triggerPreAnnounce(interaction.client, isProd);
   await interaction.editReply({
-    content: storage.preAnnouncePostUrl
-      ? `${base}\n\n✅ <@${interaction.user.id}> が事前告知を投稿しました。\n${storage.preAnnouncePostUrl}`
+    content: storage.announcement(isProd).preAnnouncePostUrl
+      ? `${base}\n\n✅ <@${interaction.user.id}> が事前告知を投稿しました。\n${storage.announcement(isProd).preAnnouncePostUrl}`
       : `${base}\n\n❌ 事前告知の投稿に失敗しました。\`/pre-announce\` で再実行してください。`,
   });
 }

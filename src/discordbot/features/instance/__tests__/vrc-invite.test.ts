@@ -9,6 +9,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../vrc-launcher', () => ({
   readLatest: mocks.readLatest,
+  // 本番かテストの最新のインスタンスかを見る findLatest は、readLatest の返すものだけを最新とみなす
+  findLatest: (name: string) => {
+    const latest = mocks.readLatest();
+    return latest && (latest.location.split(':')[1]?.split('~')[0] ?? '') === name ? latest : null;
+  },
   instanceNameOf: (location: string) => location.split(':')[1]?.split('~')[0] ?? '',
 }));
 vi.mock('../vrc-links', () => ({ vrcLinkStore: mocks.links }));

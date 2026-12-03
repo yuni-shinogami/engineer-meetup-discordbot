@@ -52,7 +52,9 @@ export async function handlePostAnnouncementCommand(interaction: ChatInputComman
     return;
   }
 
-  const inviteUrl = storage.lastInviteUrl;
+  // テストモードはテストの /create-instance・/pre-announce の値を使う（本番の値には触れない）
+  const announcement = storage.announcement(isProd);
+  const inviteUrl = announcement.lastInviteUrl;
   if (!inviteUrl) {
     await interaction.editReply('❌ インスタンスの招待URLが見つかりません。先に `/create-instance` を実行してください。');
     return;
@@ -64,11 +66,11 @@ export async function handlePostAnnouncementCommand(interaction: ChatInputComman
   await interaction.editReply('告知を投稿しています...');
 
   // 1. X quote RT
-  if (!storage.lastTweetId) {
+  if (!announcement.lastTweetId) {
     steps.push('⚠️ X告知: スキップ（事前告知未実施 — `/pre-announce` を先に実行してください）');
   } else {
     try {
-      const quoteTweetId = await postQuoteAnnouncement(inviteUrl, storage.lastTweetId, isProd);
+      const quoteTweetId = await postQuoteAnnouncement(inviteUrl, announcement.lastTweetId, isProd);
       steps.push(`✅ X告知: ${xPostUrl(quoteTweetId, isProd)}`);
     } catch (error) {
       console.error('X quote RT failed:', error);
@@ -88,7 +90,7 @@ export async function handlePostAnnouncementCommand(interaction: ChatInputComman
         rolePing,
         'エンジニア集会始めるよー！',
         'インスタンス立てたよ―！良かったら遊びに来てねーー！',
-        storage.preAnnouncePostUrl,
+        announcement.preAnnouncePostUrl,
         inviteUrl,
       ].filter(Boolean).join('\n');
 
@@ -140,9 +142,10 @@ export async function handlePostAnnouncementCommand(interaction: ChatInputComman
   await interaction.editReply(resultMessage);
 
   // テストモードの実行で本番の週の状態を消さない（消すと木19時の事前告知が黙ってスキップされる）
-  if (!hasError && isProd) {
-    storage.isScheduled = false;
-    storage.lastTweetId = null;
-    storage.preAnnouncePostUrl = null;
+  if (!hasError) {
+    // 週の状態は本番だけ戻す（テストで消すと木19時の事前告知が黙ってスキップされる）。告知の値はそのモードの組を戻す
+    if (isProd) storage.isScheduled = false;
+    announcement.lastTweetId = null;
+    announcement.preAnnouncePostUrl = null;
   }
 }

@@ -12,7 +12,7 @@ import { formatError, requireOperatorRole } from '../../shared/interaction';
 import { formatDateKey } from '../../shared/meetup-dates';
 import { ltStore } from '../lt/index';
 import { ARCHIVE_POLICY_SHORT, type ArchivePolicy, type LtEntry } from '../lt/index';
-import { handleJoinSubButton, instanceNameOf, readLatest } from './vrc-launcher';
+import { findLatest, handleJoinSubButton, instanceNameOf } from './vrc-launcher';
 
 /**
  * LT の録画。サブアカウントが入っている PC（gaming-laptop）の OBS で録画し、
@@ -318,8 +318,8 @@ export async function handleRadioPrepButton(interaction: ButtonInteraction, args
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
 
   // 「サブアカウントで入る」と同じく、最新のインスタンスのボタンだけを受け付ける
-  const latest = readLatest();
-  if (!latest || instanceNameOf(latest.location) !== args[0]) {
+  const latest = findLatest(args[0]);
+  if (!latest) {
     await interaction.reply({
       content: 'ℹ️ このボタンのインスタンスは、その後に作成したインスタンスに置き換わっています。最新の /create-instance の結果から押してください。',
       ephemeral: true,
@@ -357,8 +357,8 @@ async function handleSubMoveButton(interaction: ButtonInteraction, args: string[
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
 
   // 「サブアカウントで入る」と同じく、最新のインスタンスのボタンだけを受け付ける
-  const latest = readLatest();
-  if (!latest || instanceNameOf(latest.location) !== args[0]) {
+  const latest = findLatest(args[0]);
+  if (!latest) {
     await interaction.reply({
       content: 'ℹ️ このボタンのインスタンスは、その後に作成したインスタンスに置き換わっています。最新の /create-instance の結果から押してください。',
       ephemeral: true,
@@ -413,8 +413,8 @@ export async function handleLtRecordStartButton(interaction: ButtonInteraction, 
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
 
   // 「サブアカウントで入る」と同じく、最新のインスタンスのボタンだけを受け付ける
-  const latest = readLatest();
-  if (!latest || instanceNameOf(latest.location) !== args[0]) {
+  const latest = findLatest(args[0]);
+  if (!latest) {
     await interaction.reply({
       content: 'ℹ️ このボタンのインスタンスは、その後に作成したインスタンスに置き換わっています。最新の /create-instance の結果から押してください。',
       ephemeral: true,

@@ -1,6 +1,6 @@
 import { join } from 'path';
 import { env } from './internal/util';
-import { saveLatest } from './internal/state';
+import { latestFileName, saveLatest } from './internal/state';
 import { createGroupPlusInstance, inviteSelf } from './api/instance';
 import { AuthError } from './api/auth';
 import { withSession } from './session';
@@ -34,7 +34,8 @@ export async function createInstance(
   const queueEnabled = env('INSTANCE_QUEUE', { required: false, default: 'true' }).trim().toLowerCase() !== 'false';
   const subUserId = env('VRC_SUB_USER_ID');
 
-  const stateFile = join(stateDir, 'latest.json');
+  // テストのインスタンスは別のファイルに控え、本番のインスタンスのボタンや告知を古くしない
+  const stateFile = join(stateDir, latestFileName(isProd));
 
   return withSession(async ({ client, user }) => {
     const instance = await createGroupPlusInstance(client, worldId, groupId, region, queueEnabled);
