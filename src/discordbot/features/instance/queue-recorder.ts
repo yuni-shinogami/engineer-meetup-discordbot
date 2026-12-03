@@ -3,7 +3,7 @@ import { join } from 'path';
 import { config } from '../../config';
 import { formatDateKey } from '../../shared/meetup-dates';
 import { getInstanceStatus } from '../../../vrchat/createInstance';
-import { readLatest } from './vrc-launcher';
+import { instanceNameOf, readLatest } from './vrc-launcher';
 
 /**
  * 本番の最新のインスタンスの待機列と人数を 1 分おきに記録する。engineer-meetup-analytics が取り込んで、
@@ -27,9 +27,12 @@ export interface QueueSample {
 /** 閉じられたのを確かめたインスタンス。もう問い合わせない */
 const closedInstances = new Set<string>();
 
-/** 記録するファイル。インスタンスを作った日とインスタンス ID ごとに 1 つ（1 行に 1 回分の JSON）。 */
-export function queueFileName(createdAt: Date, instanceId: string): string {
-  return `${formatDateKey(createdAt)}-${instanceId}.jsonl`;
+/**
+ * 記録するファイル。インスタンスを作った日とインスタンス名（location の `:` と最初の `~` の間の番号。ボタンと同じ）ごとに 1 つ
+ * （1 行に 1 回分の JSON）。latest.json の instance_id は `~group(...)` まで含むので使わない。
+ */
+export function queueFileName(createdAt: Date, instanceName: string): string {
+  return `${formatDateKey(createdAt)}-${instanceName}.jsonl`;
 }
 
 /**
@@ -38,7 +41,8 @@ export function queueFileName(createdAt: Date, instanceId: string): string {
  */
 export async function recordQueueOnce(now = new Date()): Promise<'recorded' | 'closed' | 'idle'> {
   const latest = readLatest(true);
-  if (!latest || closedInstances.has(latest.instance_id)) return 'idle';
+  const name = latest ? instanceNameOf(latest.location) : '';
+  if (!latest || closedInstances.has(name)) return 'idle';
   const createdAt = new Date(latest.created_at);
   if (now.getTime() - createdAt.getTime() > RECORD_HOURS * 60 * MINUTE_MS) return 'idle';
 
@@ -51,9 +55,9 @@ export async function recordQueueOnce(now = new Date()): Promise<'recorded' | 'c
     capacity: status.capacity,
   };
   mkdirSync(config.queueDir, { recursive: true });
-  appendFileSync(join(config.queueDir, queueFileName(createdAt, latest.instance_id)), `${JSON.stringify(sample)}\n`);
+  appendFileSync(join(config.queueDir, queueFileName(createdAt, name)), `${JSON.stringify(sample)}\n`);
   if (status.closedAt) {
-    closedInstances.add(latest.instance_id);
+    closedInstances.add(name);
     return 'closed';
   }
   return 'recorded';
