@@ -7,7 +7,7 @@ Bot からは Request-Recorder.ps1 経由で呼ばれ、結果を JSON 1 行で�
   end    {}                                             区切り（ここから次の mark までは捨てる）
   stop   {}                                             録画停止（編集・アップロードは pipeline タスクが続ける）
   status {}                                             最新セッションの状態
-  live   {"title": "...", "description": "..."}         集会のチャンネルに限定公開の枠を作り、OBS でいまのシーンの配信を始める
+  live   {"title": "...", "description": "..."}         配信用画面を 4 アングルにし、LT 動画と同じレイアウトで限定公開の配信を始める
   endlive {}                                            枠を終了して配信を止め、OBS のプロファイルを元に戻す
 
 手で使うもの:
@@ -298,6 +298,14 @@ def find_cursor(img):
     score = cv2.filter2D(teal, -1, kernel, anchor=(0, 0), borderType=cv2.BORDER_CONSTANT) / shape.sum()
     y, x = np.unravel_index(np.argmax(score), score.shape)
     return int(x) + pad, int(y) + pad, float(score[y, x])
+
+
+def hud_visible(frame):
+    """デスクトップ HUD（左上の Esc・R・Tab・Y）が見えているか。配信用画面（Streamer Mode）は HUD の上に描かれるので、
+    見えていれば配信用画面はオフ。「Esc」の文字の箱は暗い地に白い文字なので、暗い画素の割合とばらつきで見る
+    （12/3 の実測: オフで暗い画素 0.75・ばらつき 48、オンでは配信用画面の画で 0・0）"""
+    g = frame[86:104, 40:82].astype(float).mean(2)
+    return bool((g < 90).mean() > 0.5 and g.std() > 20)
 
 
 def ui_mode(img):
@@ -663,9 +671,115 @@ def cmd_pedestal(p):
     return {"moved": moved}
 
 
+def show_quad_canvas(c):
+    """ゆにSub の配信用画面（Streamer Mode）を、LT 録画と同じ 4 アングルにする。状態は VRChat の画面のシーンの画で見る。
+    キーは押すたびに切り替わるので、毎回画面を見てから押す。オフ（HUD が見える）なら表示キー、既定の表示（大きな画面 +
+    右下の小窓）ならモード切替キー、メニューが開いていれば Esc"""
+    from PIL import Image
+    live = CFG["live"]
+    ensure_scene(c)
+    time.sleep(4)  # シーンを切り替えた直後はキャプチャが真っ白
+    for _ in range(6):
+        frame = vrchat_frame(c)
+        if ui_mode(frame) == "menu":
+            key = "esc"
+        elif hud_visible(frame):
+            key = live["canvas_toggle"]
+        elif not canvas_is_quad(Image.fromarray(frame)):
+            key = live["canvas_mode"]
+        else:
+            return
+        log(f"  配信用画面: {key} を押す")
+        desktop_input(keys=key)
+        time.sleep(2.5)  # 切り替わって描画されるまで待たないと、まだ前の状態に見えて押しすぎる
+    raise UserError("配信用画面を 4 アングルにできませんでした（Streamer Mode がオンか確認してください）")
+
+
+def pane_crop(name, aspect=None):
+    """4 アングル（1920x1080 のキャプチャ）から 1 枠を切り出す OBS のクロップ。aspect を渡すと、枠の中央をその縦横比で切る
+    （edit_clip の pane() と同じ切り方）"""
+    px, py = PANE_OFFSET[CFG["edit"]["panes"][name]]
+    w, h = W // 2, H // 2
+    inner = round(h * aspect) if aspect else w
+    left = px * w + (w - inner) // 2
+    return {"cropLeft": left, "cropRight": W - left - inner, "cropTop": py * h, "cropBottom": H - (py * h + h)}
+
+
+def place(c, scene, source, transform):
+    """scene に source を置き（無ければ足す）、位置・大きさ・クロップを決める。重なりは呼んだ順（後のものが上）"""
+    try:
+        item_id = c.get_scene_item_id(scene, source).scene_item_id
+    except Exception:
+        item_id = c.create_scene_item(scene, source, True).scene_item_id
+    c.set_scene_item_transform(scene, item_id, {
+        "alignment": 5, "boundsType": "OBS_BOUNDS_STRETCH", "boundsAlignment": 0,
+        "cropLeft": 0, "cropRight": 0, "cropTop": 0, "cropBottom": 0, **transform})
+    c.set_scene_item_enabled(scene, item_id, True)
+    c.set_scene_item_index(scene, item_id, len(c.get_scene_item_list(scene).scene_items) - 1)
+
+
+def ensure_input(c, scene, name, kind, settings):
+    """入力が無ければ scene に作り、あれば設定を書き換える"""
+    if name in [i["inputName"] for i in c.get_input_list().inputs]:
+        c.set_input_settings(name, settings, True)
+    else:
+        c.create_input(scene, name, kind, settings, True)
+
+
+def build_live_scene(c, title):
+    """OBS に、編集した LT 動画の本編と同じレイアウトの配信用シーンを作る（毎回、今の設定で置き直す）。
+    4 アングルの配信用画面から、スライド（[edit.panes] slide）を左上の大きな領域に、登壇者（speaker）を右下に置き、
+    右の帯にロゴと QR（X と Discord を交互）、下の帯に配信のタイトルを重ねる。スライドには動画と同じ色補正を掛ける
+    （フィルタはソースごとなので、スライドだけ入れ子のシーンにして、そのシーンに掛ける）"""
+    live = CFG["live"]
+    scene, slide_scene = live["scene"], f"{live['scene']} スライド"
+    rec = CFG["obs"]["scene"]
+    items = c.get_scene_item_list(rec).scene_items
+    capture = next((i["sourceName"] for i in items if i.get("inputKind") == "game_capture"), None)
+    audio = next((i["sourceName"] for i in items if i.get("inputKind") == "wasapi_process_output_capture"), None)
+    if not capture:
+        raise UserError(f"OBS のシーン「{rec}」に VRChat の画面のキャプチャがありません")
+    names = [s["sceneName"] for s in c.get_scene_list().scenes]
+    for name in (slide_scene, scene):
+        if name not in names:
+            c.create_scene(name)
+            log(f"OBS にシーン「{name}」を作成")
+
+    # 下の帯（タイトルと集会名）は配信ごとに描き直す
+    work = OUT / "live"
+    work.mkdir(exist_ok=True)
+    make_bar(work, title, CFG["edit"]["event_name"])
+
+    place(c, slide_scene, capture, {"positionX": 0, "positionY": 0, "boundsWidth": W, "boundsHeight": H,
+                                    **pane_crop("slide")})
+    if lut := CFG["edit"].get("slide_lut"):
+        lut_settings = {"image_path": str(ASSETS / lut), "clut_amount": 1.0}
+        if "スライドの色補正" in [f["filterName"] for f in c.get_source_filter_list(slide_scene).filters]:
+            c.set_source_filter_settings(slide_scene, "スライドの色補正", lut_settings, True)
+        else:
+            c.create_source_filter(slide_scene, "スライドの色補正", "clut_filter", lut_settings)
+
+    ensure_input(c, scene, f"{scene} 下の帯", "image_source", {"file": str(work / "bar.png")})
+    ensure_input(c, scene, f"{scene} 右の帯", "slideshow_v2", {
+        "files": [{"value": str(ASSETS / n), "hidden": False, "selected": False} for n in ("side_x.png", "side_discord.png")],
+        "slide_time": CFG["edit"]["qr_switch_sec"] * 1000, "transition": "cut", "use_custom_size": f"{W - MAIN_W}x{SPEAKER_Y}",
+        "playback_behavior": "always_play", "playback_mode": "loop", "slide_mode": "mode_auto"})
+    place(c, scene, slide_scene, {"positionX": 0, "positionY": 0, "boundsWidth": MAIN_W, "boundsHeight": MAIN_H})
+    place(c, scene, capture, {"positionX": MAIN_W, "positionY": SPEAKER_Y, "boundsWidth": W - MAIN_W,
+                              "boundsHeight": H - SPEAKER_Y, **pane_crop("speaker", (W - MAIN_W) / (H - SPEAKER_Y))})
+    place(c, scene, f"{scene} 下の帯", {"positionX": 0, "positionY": 0, "boundsWidth": W, "boundsHeight": H})
+    place(c, scene, f"{scene} 右の帯", {"positionX": MAIN_W, "positionY": 0, "boundsWidth": W - MAIN_W,
+                                       "boundsHeight": SPEAKER_Y})
+    if audio:
+        place(c, scene, audio, {"positionX": 0, "positionY": 0, "boundsWidth": 1, "boundsHeight": 1})
+    c.set_current_program_scene(scene)
+    return scene
+
+
 def cmd_live(p):
-    """集会のチャンネルに限定公開のライブ枠を作り、OBS を配信用のプロファイルに切り替えて配信先をその配信キーにし、
-    いま出しているシーンのまま配信を始める。映像が YouTube に届いたら、枠をライブに切り替える。
+    """ゆにSub の配信用画面を 4 アングルにし、OBS に LT 動画の本編と同じレイアウトのシーンを組んで、集会のチャンネルに
+    限定公開のライブ枠を作り、OBS を配信用のプロファイルに切り替えて配信先をその配信キーにし、配信を始める。
+    映像が YouTube に届いたら、枠をライブに切り替える。
     （枠の自動開始は、映像が届いても 3 分近くライブにならなかったので使わない。2026-12-03 に試した）
 
     いつものプロファイルは YouTube のアカウント連携で配信していて、連携があると OBS は「配信の管理」で枠を選ぶまで
@@ -678,6 +792,10 @@ def cmd_live(p):
     g = gateway()
     if g is None:
         raise UserError(f"{GATEWAY_FILE.name} が無いので配信できません")
+    if not vrchat_running():
+        raise UserError("VRChat が起動していません（先に「サブアカウントで入る」を押してください）")
+    if hang := vrchat_hang():
+        raise UserError(f"{hang}。「🖥️ サブアカウントで入る」で起動し直してから、もう一度押してください")
     c = obs()
     if c.get_stream_status().output_active:
         raise UserError("OBS がすでに配信中です")
@@ -685,6 +803,10 @@ def cmd_live(p):
     profiles = c.get_profile_list()
     if profile not in profiles.profiles:
         raise UserError(f"OBS に配信用のプロファイル「{profile}」がありません（YouTube のアカウント連携のないプロファイルを作ってください）")
+    # 画を整えてから枠を作る（整えられなかったときに空の枠を残さない）。終わったら元のシーンに戻す
+    prev_scene = c.get_current_program_scene().current_program_scene_name
+    show_quad_canvas(c)
+    scene = build_live_scene(c, title)
 
     stream = live_stream(g)
     info = stream["cdn"]["ingestionInfo"]
@@ -701,7 +823,7 @@ def cmd_live(p):
 
     # 終わったら元のプロファイルに戻せるよう覚えておく（配信先は配信用のプロファイルにだけ書くので、いつもの設定は変わらない）
     save(LIVE, {"video_id": b["id"], "title": title, "started": dt.datetime.now().isoformat(timespec="seconds"),
-                "prev_profile": profiles.current_profile_name})
+                "prev_profile": profiles.current_profile_name, "prev_scene": prev_scene})
     if profiles.current_profile_name != profile:
         c.set_current_profile(profile)
     c.set_stream_service_settings("rtmp_custom", {"server": info["ingestionAddress"], "key": info["streamName"]})
@@ -713,7 +835,6 @@ def cmd_live(p):
             restore_profile(c)
             raise UserError("OBS が配信を始めませんでした（録画 PC の OBS にダイアログが出ていないか確かめてください）")
         time.sleep(1)
-    scene = c.get_current_program_scene().current_program_scene_name
     log(f"配信開始 {b['id']} {scene}")
 
     # 映像が YouTube に届いたら、枠をライブに切り替え、ライブになるのを待って結果を返す。
@@ -758,12 +879,14 @@ def cmd_endlive(p):
 
 
 def restore_profile(c):
-    """配信を始める前のプロファイルに戻し、live.json を返す"""
+    """配信を始める前のプロファイルとシーンに戻し、live.json を返す"""
     live = load(LIVE) if LIVE.exists() else {}
     if prev := live.pop("prev_profile", None):
         if c.get_profile_list().current_profile_name != prev:
             c.set_current_profile(prev)
-        save(LIVE, live)
+    if prev_scene := live.pop("prev_scene", None):
+        c.set_current_program_scene(prev_scene)
+    save(LIVE, live)
     return live
 
 

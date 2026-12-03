@@ -16,8 +16,8 @@ import { callRecorder } from './lt-recorder';
 
 /**
  * ゆにSub（録画 PC）の OBS から、集会の YouTube チャンネルに限定公開でライブ配信する。
- * コラボ企画や、普段のイベントで急に配信したくなったとき用。配信するのは OBS でいま出しているシーンなので、
- * 画は「📻 ラジオ準備」などで整えてから押す。
+ * コラボ企画や、普段のイベントで急に配信したくなったとき用。ゆにSub の配信用画面を LT 録画と同じ 4 アングルにし、
+ * 録画 PC の OBS に LT 動画の本編と同じレイアウト（スライド・右の帯に QR と登壇者・下の帯にタイトル）を組んで配信する。
  *
  * 「🔴 配信開始」→ タイトルを入れるモーダル → 録画 PC が枠を作って配信を始める →「⏹ 配信終了」で止める。
  */
@@ -49,7 +49,7 @@ export function buildLiveModal(now: Date = new Date()): ModalBuilder {
     .addLabelComponents(
       new LabelBuilder()
         .setLabel('配信のタイトル')
-        .setDescription('集会の YouTube チャンネルに限定公開で配信します。OBS でいま出しているシーンがそのまま映ります')
+        .setDescription('集会の YouTube チャンネルに限定公開で、LT 動画と同じレイアウトで配信します。タイトルは画面の下の帯にも出ます')
         .setTextInputComponent(new TextInputBuilder()
           .setCustomId('title')
           .setStyle(TextInputStyle.Short)
@@ -78,7 +78,7 @@ export async function handleLiveStartModal(interaction: ModalSubmitInteraction) 
 
   await interaction.deferReply();
   try {
-    await interaction.editReply('🔴 YouTube に限定公開の枠を作り、録画 PC の OBS で配信を始めています（1 分ほどかかります）…');
+    await interaction.editReply('🔴 ゆにSub の配信用画面と OBS のレイアウトを整え、YouTube に限定公開の枠を作って配信を始めています（1 分ほどかかります）…');
     const result = await callRecorder<{ video_id: string; scene: string; state: string | null }>(
       'live', { title, description },
     );

@@ -148,12 +148,12 @@ describe('callRecorder', () => {
 });
 
 describe('callRecorder の待ち時間', () => {
-  it('live は OBS の起動とライブになるまでを待つので、ほかより長く待つ', async () => {
+  it('live は OBS の起動・配信用画面の切り替え・ライブになるまでを待つので、ほかより長く待つ', async () => {
     recorderReplies({ live: { ok: true, video_id: 'abc123' } });
 
     await callRecorder('live', { title: 'テスト' });
 
-    expect((mocks.execFile.mock.calls[0]![2] as { timeout: number }).timeout).toBe(240_000);
+    expect((mocks.execFile.mock.calls[0]![2] as { timeout: number }).timeout).toBe(300_000);
   });
 });
 
