@@ -1,13 +1,14 @@
 import { join } from 'path';
 import { env } from './internal/util';
 import { latestFileName, saveLatest } from './internal/state';
-import { createGroupPlusInstance, inviteSelf } from './api/instance';
+import { createGroupPlusInstance, fetchInstanceStatus, inviteSelf, type InstanceStatus } from './api/instance';
 import { AuthError } from './api/auth';
 import { withSession } from './session';
 import { InviteOutcome, InviteTarget, inviteWithFriendCheck } from './actions/invite';
 
 export { AuthError };
 export type { InviteOutcome, InviteStatus, InviteTarget } from './actions/invite';
+export type { InstanceStatus };
 
 export interface CreateInstanceOptions {
   /** メインアカウント・`VRC_SUB_USER_ID` に加えて招待する相手。 */
@@ -20,6 +21,8 @@ export interface CreateInstanceResult {
   location: string;
   /** メインアカウント自身への self-invite を除いた、各招待先の結果。 */
   invites: InviteOutcome[];
+  /** VRChat が待機列を有効にして作ったか（作成の応答から）。応答に無ければ null */
+  queueEnabled: boolean | null;
 }
 
 export async function createInstance(
@@ -87,7 +90,7 @@ export async function createInstance(
       invites.push(await inviteWithFriendCheck(client, target, worldId, instance.instanceId));
     }
 
-    return { inviteUrl: state.invite_url, location: state.location, invites };
+    return { inviteUrl: state.invite_url, location: state.location, invites, queueEnabled: instance.queueEnabled };
   });
 }
 
@@ -111,6 +114,11 @@ export async function inviteToInstance(
       return { ...target, status: 'failed', error: e instanceof Error ? e.message : String(e) };
     }
   });
+}
+
+/** インスタンスの今の状態（待機列・並んでいる人数・在室人数）を VRChat に問い合わせる（/status）。 */
+export async function getInstanceStatus(location: string): Promise<InstanceStatus> {
+  return withSession(({ client }) => fetchInstanceStatus(client, location));
 }
 
 /** 同じ相手へ二重に送らないようにする（担当者がサブアカウント本人のケースがある）。 */

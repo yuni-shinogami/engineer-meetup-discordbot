@@ -4,6 +4,22 @@ export interface InstanceInfo {
   location: string;
   instanceId: string;
   shortName: string | null;
+  /** VRChat が待機列を有効にして作ったか（作成の応答の queueEnabled）。応答に無ければ null */
+  queueEnabled: boolean | null;
+}
+
+/** インスタンスの今の状態。 */
+export interface InstanceStatus {
+  /** 満員のときに後から来た人が順番待ちに並べるか。応答に無ければ null */
+  queueEnabled: boolean | null;
+  /** 並んでいる人数 */
+  queueSize: number;
+  /** 在室人数 */
+  userCount: number;
+  /** 入れる上限の人数。応答に無ければ null */
+  capacity: number | null;
+  /** 閉じられていれば、その時刻 */
+  closedAt: string | null;
 }
 
 /**
@@ -36,8 +52,32 @@ export async function createGroupPlusInstance(
   const location: string = data.location ?? data.id;
   const instanceId: string = data.instanceId ?? location.split(':')[1]?.split('~')[0] ?? '';
   const shortName: string | null = data.shortName ?? null;
+  // 頼んだ値（引数の queueEnabled）ではなく、VRChat が実際に作った設定を返す
+  const created: boolean | null = typeof data.queueEnabled === 'boolean' ? data.queueEnabled : null;
 
-  return { location, instanceId, shortName };
+  return { location, instanceId, shortName, queueEnabled: created };
+}
+
+/**
+ * インスタンスの今の状態（待機列・並んでいる人数・在室人数）を取る。
+ * ゲートウェイが GET /instances/* を許していなければ 403 になるので、それとわかるエラーにする。
+ */
+export async function fetchInstanceStatus(client: VRChatClient, location: string): Promise<InstanceStatus> {
+  const resp = await client.http.get(`/instances/${location}`);
+  if (resp.status === 403) {
+    throw new Error('vrchat-gateway が Bot にインスタンス情報の取得（GET /instances/*）を許していません');
+  }
+  if (resp.status !== 200) {
+    throw new Error(`インスタンス情報の取得失敗 (${resp.status}): ${JSON.stringify(resp.data)}`);
+  }
+  const data = resp.data;
+  return {
+    queueEnabled: typeof data.queueEnabled === 'boolean' ? data.queueEnabled : null,
+    queueSize: Number(data.queueSize ?? 0),
+    userCount: Number(data.userCount ?? data.n_users ?? 0),
+    capacity: typeof data.capacity === 'number' ? data.capacity : null,
+    closedAt: data.closedAt ?? null,
+  };
 }
 
 export async function inviteSelf(
