@@ -147,6 +147,28 @@ describe('handleConfirmMeetupButton', () => {
   });
 });
 
+describe('テストチャンネルでの回答', () => {
+  it('NO を押しても本番の開催予定を取り消さない', async () => {
+    mocks.storage.isScheduled = true;
+    mocks.storage.confirmAnswered = true;
+    const interaction = buttonInteraction(CONFIRM_MEETUP_NO, 'test-channel-id');
+
+    await handleConfirmMeetupButton(interaction);
+
+    expect(mocks.storage.isScheduled).toBe(true);
+    expect(mocks.storage.confirmAnswered).toBe(true);
+  });
+
+  it('YES を押しても本番の週を回答済みにしない', async () => {
+    const interaction = buttonInteraction(CONFIRM_MEETUP_YES, 'test-channel-id');
+
+    await handleConfirmMeetupButton(interaction);
+
+    expect(mocks.storage.isScheduled).toBe(false);
+    expect(mocks.storage.confirmAnswered).toBe(false);
+  });
+});
+
 describe('handleLatePreAnnounceButton', () => {
   it('事前告知を投稿し、結果をメッセージに反映する', async () => {
     mocks.storage.isScheduled = true;

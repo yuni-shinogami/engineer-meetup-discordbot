@@ -37,8 +37,12 @@ export async function handleConfirmMeetupButton(interaction: ButtonInteraction) 
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
 
   const isYes = interaction.customId === CONFIRM_MEETUP_YES;
-  storage.isScheduled = isYes;
-  storage.confirmAnswered = true;
+  const isProd = interaction.channelId !== config.testChannelId;
+  // テストチャンネルでの回答は本番の週の状態に触れない（テストの NO で本番の告知が止まらないように）
+  if (isProd) {
+    storage.isScheduled = isYes;
+    storage.confirmAnswered = true;
+  }
 
   // 事前告知の時刻（木19時）を過ぎてから YES になった週は自動投稿が走らないので、その場で投稿を促す
   const isLate = isYes && storage.preAnnounceMissed && !storage.preAnnouncePostUrl;
@@ -52,7 +56,7 @@ export async function handleConfirmMeetupButton(interaction: ButtonInteraction) 
 
   await interaction.update({
     content: `【確認】今週エンジニア集会やる？\n→ **${answer}** が選択されました。${result}\n\n<@${interaction.user.id}> が選択しました。`,
-    components: isLate ? [buildLatePreAnnounceRow(interaction.channelId !== config.testChannelId)] : [],
+    components: isLate ? [buildLatePreAnnounceRow(isProd)] : [],
   });
 
   // 開催が決まった時点で司会進行スライドを配る。当日までに司会が中身を確認できるよう、
@@ -63,7 +67,6 @@ export async function handleConfirmMeetupButton(interaction: ButtonInteraction) 
 
   // 開催が決まったら VRChat イベントカレンダーに登録し、取りやめたら削除する。
   // フォームの入力に 30 秒ほどかかるので、結果は後から同じチャンネルに流す（失敗しても開催確認の応答は妨げない）
-  const isProd = interaction.channelId !== config.testChannelId;
   const report = isYes ? await registerOnVrceve(isProd) : isProd ? await deleteFromVrceve() : null;
   if (report) {
     await interaction.followUp({ content: report.content, files: report.files ?? [] }).catch(error =>
