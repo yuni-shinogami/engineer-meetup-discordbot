@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../config', () => ({ config: mocks.config }));
-vi.mock('../vrc-launcher', () => ({ readLatest: mocks.readLatest }));
+vi.mock('../vrc-launcher', () => ({
+  readLatest: mocks.readLatest,
+  instanceNameOf: (location: string) => location.split(':')[1]?.split('~')[0] ?? '',
+}));
 vi.mock('../../../../vrchat/createInstance', () => ({ getInstanceStatus: mocks.getInstanceStatus }));
 
 import { queueFileName, recordQueueOnce, resetClosedInstances } from '../queue-recorder';
@@ -28,7 +31,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetClosedInstances();
   mocks.config.queueDir = mkdtempSync(join(tmpdir(), 'queue-test-'));
-  mocks.readLatest.mockReturnValue({ location: LOCATION, instance_id: '86674', created_at: CREATED.toISOString() });
+  mocks.readLatest.mockReturnValue({ location: LOCATION, instance_id: LOCATION.split(':')[1], created_at: CREATED.toISOString() });
   mocks.getInstanceStatus.mockResolvedValue(OPEN);
 });
 
@@ -37,7 +40,7 @@ afterEach(() => {
 });
 
 describe('recordQueueOnce', () => {
-  it('本番の最新のインスタンスの待機列と人数を、作った日とインスタンスごとのファイルに 1 行ずつ足す', async () => {
+  it('本番の最新のインスタンスの待機列と人数を、作った日とインスタンス名（番号）ごとのファイルに 1 行ずつ足す', async () => {
     await recordQueueOnce(new Date(2026, 11, 4, 22, 0));
     await recordQueueOnce(new Date(2026, 11, 4, 22, 1));
 
