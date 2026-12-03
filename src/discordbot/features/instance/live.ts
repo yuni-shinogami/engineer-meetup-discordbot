@@ -20,11 +20,21 @@ import { callRecorder } from './lt-recorder';
  * 録画 PC の OBS に LT 動画の本編と同じレイアウト（スライド・右の帯に QR と登壇者・下の帯にタイトル）を組んで配信する。
  *
  * 「🔴 配信開始」→ タイトルを入れるモーダル → 録画 PC が枠を作って配信を始める →「⏹ 配信終了」で止める。
+ * 配信中は「🖥️ スライド」「🏛️ 会場の引き」で、大きな画面に出す 4 アングルの枠（左下のスライド⇔右上の会場の引き）を切り替えられる。
  */
 export const LIVE_START_BUTTON = 'live:start';
 export const LIVE_START_MODAL = 'live:start-modal';
 export const LIVE_END_BUTTON = 'live:end';
 export const LIVE_END_CONFIRM = 'live:end-ok';
+/** 大きな画面に出す枠の切り替え。引数は録画 PC の [edit.panes] の名前（slide・wide） */
+export const LIVE_VIEW_BUTTON = 'live:view';
+
+/** 大きな画面に出せる枠と、ボタンの名前。 */
+const LIVE_VIEWS = {
+  slide: '🖥️ スライド',
+  wide: '🏛️ 会場の引き（右上）',
+} as const;
+type LiveView = keyof typeof LIVE_VIEWS;
 
 /** タイトルの初期値に入れる集会名。 */
 const EVENT_NAME = 'エンジニア集会';
@@ -36,10 +46,19 @@ export function liveStartButton(): ButtonBuilder {
     .setStyle(ButtonStyle.Secondary);
 }
 
-function liveEndRow(): ActionRowBuilder<ButtonBuilder> {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(LIVE_END_BUTTON).setLabel('⏹ 配信終了').setStyle(ButtonStyle.Danger),
-  );
+/** 配信中の操作のボタン。今出している枠のボタンを青くする */
+export function liveRows(current: LiveView): ActionRowBuilder<ButtonBuilder>[] {
+  return [
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      (Object.keys(LIVE_VIEWS) as LiveView[]).map(view => new ButtonBuilder()
+        .setCustomId(buildCustomId(LIVE_VIEW_BUTTON, view))
+        .setLabel(LIVE_VIEWS[view])
+        .setStyle(view === current ? ButtonStyle.Primary : ButtonStyle.Secondary)),
+    ),
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(LIVE_END_BUTTON).setLabel('⏹ 配信終了').setStyle(ButtonStyle.Danger),
+    ),
+  ];
 }
 
 export function buildLiveModal(now: Date = new Date()): ModalBuilder {
@@ -91,11 +110,27 @@ export async function handleLiveStartModal(interaction: ModalSubmitInteraction) 
         url,
         `配信しているのは OBS のシーン「${result.scene}」です。URL は限定公開なので、共有する場所に気をつけてください。`,
       ].join('\n'),
-      components: [liveEndRow()],
+      // 配信はスライドを大きく出して始まる
+      components: liveRows('slide'),
     });
   } catch (error) {
     console.error('handleLiveStartModal failed:', error);
     await interaction.editReply(formatError(error));
+  }
+}
+
+/** 配信中に、大きな画面に出す枠を切り替える。押したメッセージのボタンを、今出している枠に合わせる */
+export async function handleLiveViewButton(interaction: ButtonInteraction, args: string[]) {
+  if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
+  const view = args[0];
+  if (!view || !(view in LIVE_VIEWS)) return;
+  await interaction.deferUpdate();
+  try {
+    await callRecorder('liveview', { view });
+    await interaction.editReply({ components: liveRows(view as LiveView) });
+  } catch (error) {
+    console.error('handleLiveViewButton failed:', error);
+    await interaction.followUp({ content: formatError(error), ephemeral: true });
   }
 }
 

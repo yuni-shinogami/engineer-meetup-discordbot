@@ -9,6 +9,7 @@ Bot からは Request-Recorder.ps1 経由で呼ばれ、結果を JSON 1 行で�
   status {}                                             最新セッションの状態
   live   {"title": "...", "description": "..."}         配信用画面を 4 アングルにし、LT 動画と同じレイアウトで限定公開の配信を始める
   endlive {}                                            枠を終了して配信を止め、OBS のプロファイルを元に戻す
+  liveview {"view": "slide|wide"}                       配信中に、大きな領域に出す枠（スライド⇔会場の引き）を切り替える
 
 手で使うもの:
   pipeline <セッション>   編集 → アップロード（タスク LT-Recorder-Pipeline から呼ばれる）
@@ -696,8 +697,8 @@ def show_quad_canvas(c):
 
 
 def pane_crop(name, aspect=None):
-    """4 アングル（1920x1080 のキャプチャ）から 1 枠を切り出す OBS のクロップ。aspect を渡すと、枠の中央をその縦横比で切る
-    （edit_clip の pane() と同じ切り方）"""
+    """4 アングル（1920x1080 のキャプチャ）から 1 枠を切り出す OBS のクロップ。name は [edit.panes] の名前（slide など）。
+    aspect を渡すと、枠の中央をその縦横比で切る（edit_clip の pane() と同じ切り方）"""
     px, py = PANE_OFFSET[CFG["edit"]["panes"][name]]
     w, h = W // 2, H // 2
     inner = round(h * aspect) if aspect else w
@@ -756,6 +757,8 @@ def build_live_scene(c, title):
         lut_settings = {"image_path": str(ASSETS / lut), "clut_amount": 1.0}
         if "スライドの色補正" in [f["filterName"] for f in c.get_source_filter_list(slide_scene).filters]:
             c.set_source_filter_settings(slide_scene, "スライドの色補正", lut_settings, True)
+            # 前の配信で会場の引きに切り替えたまま終わっていれば、色補正が切れている
+            c.set_source_filter_enabled(slide_scene, "スライドの色補正", True)
         else:
             c.create_source_filter(slide_scene, "スライドの色補正", "clut_filter", lut_settings)
 
@@ -865,6 +868,31 @@ def cmd_live(p):
     return {"video_id": b["id"], "scene": scene, "state": state}
 
 
+# 配信中に大きな領域に出せる枠。名前は [edit.panes] と同じ（slide: スライド、wide: 会場の引き）
+LIVE_VIEWS = ("slide", "wide")
+
+
+def cmd_liveview(p):
+    """配信中に、シーン「ライブ配信」の大きな領域に出す 4 アングルの枠を切り替える（スライド⇔会場の引き）。
+    大きな領域は入れ子のシーン「ライブ配信 スライド」なので、その中のキャプチャのクロップを変える。
+    スライドの色補正（色あせを直す LUT）は、会場の画に掛けると色が変わるので、スライドのときだけ掛ける"""
+    view = p.get("view")
+    if view not in LIVE_VIEWS:
+        raise UserError("切り替え先が不正です")
+    c = obs()
+    slide_scene = f"{CFG['live']['scene']} スライド"
+    if slide_scene not in [s["sceneName"] for s in c.get_scene_list().scenes]:
+        raise UserError("ライブ配信のシーンがありません（先に「🔴 配信開始」を押してください）")
+    capture = next((i for i in c.get_scene_item_list(slide_scene).scene_items if i.get("inputKind") == "game_capture"), None)
+    if not capture:
+        raise UserError(f"OBS のシーン「{slide_scene}」に VRChat の画面のキャプチャがありません")
+    c.set_scene_item_transform(slide_scene, capture["sceneItemId"], pane_crop(view))
+    if "スライドの色補正" in [f["filterName"] for f in c.get_source_filter_list(slide_scene).filters]:
+        c.set_source_filter_enabled(slide_scene, "スライドの色補正", view == "slide")
+    log(f"ライブ配信の画面 {view}")
+    return {"view": view}
+
+
 def cmd_endlive(p):
     c = obs()
     st = c.get_stream_status()
@@ -952,7 +980,8 @@ def cmd_status(p):
 
 
 BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "standby": cmd_standby, "pedestal": cmd_pedestal, "mark": cmd_mark, "end": cmd_end,
-                "stop": cmd_stop, "status": cmd_status, "live": cmd_live, "endlive": cmd_endlive}
+                "stop": cmd_stop, "status": cmd_status, "live": cmd_live, "endlive": cmd_endlive,
+                "liveview": cmd_liveview}
 
 
 # ---------- 編集 ----------
