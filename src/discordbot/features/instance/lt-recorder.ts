@@ -58,7 +58,7 @@ const HANG_ADVICE = '「⏹ 録画終了」で録画を止め、「🖥️ サ�
 /** ボタンは 1 行 5 個まで。登壇者ボタンは 3 行まで使い、残りの 1 行を操作ボタンに充てる。 */
 const MAX_LT_BUTTONS = 15;
 
-type RecorderVerb = 'start' | 'radio' | 'standby' | 'pedestal' | 'mark' | 'end' | 'stop' | 'status' | 'live' | 'endlive';
+type RecorderVerb = 'start' | 'radio' | 'standby' | 'pedestal' | 'mark' | 'end' | 'stop' | 'status' | 'live' | 'endlive' | 'liveview';
 /** `edited` は YouTube を認可する前の終点（切り出しまで済み、アップロードはしていない）。 */
 type RecorderState = 'recording' | 'processing' | 'edited' | 'uploading' | 'done' | 'error';
 

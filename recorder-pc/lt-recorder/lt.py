@@ -9,6 +9,7 @@ Bot からは Request-Recorder.ps1 経由で呼ばれ、結果を JSON 1 行で�
   status {}                                             最新セッションの状態
   live   {"title": "...", "description": "..."}         配信用画面を 4 アングルにし、LT 動画と同じレイアウトで限定公開の配信を始める
   endlive {}                                            枠を終了して配信を止め、OBS のプロファイルを元に戻す
+  liveview {"view": "slide|camera"} / {"angle": 1-3}   配信中に、大きな領域に出す枠（スライド⇔右上のセル）や、右上のセルのアングルを切り替える
 
 手で使うもの:
   pipeline <セッション>   編集 → アップロード（タスク LT-Recorder-Pipeline から呼ばれる）
@@ -696,9 +697,14 @@ def show_quad_canvas(c):
 
 
 def pane_crop(name, aspect=None):
-    """4 アングル（1920x1080 のキャプチャ）から 1 枠を切り出す OBS のクロップ。aspect を渡すと、枠の中央をその縦横比で切る
-    （edit_clip の pane() と同じ切り方）"""
-    px, py = PANE_OFFSET[CFG["edit"]["panes"][name]]
+    """4 アングル（1920x1080 のキャプチャ）から 1 枠を切り出す OBS のクロップ。name は [edit.panes] の名前（slide など）。
+    aspect を渡すと、枠の中央をその縦横比で切る（edit_clip の pane() と同じ切り方）"""
+    return cell_crop(CFG["edit"]["panes"][name], aspect)
+
+
+def cell_crop(cell, aspect=None):
+    """4 アングルの枠（tl・tr・bl・br）を切り出す OBS のクロップ"""
+    px, py = PANE_OFFSET[cell]
     w, h = W // 2, H // 2
     inner = round(h * aspect) if aspect else w
     left = px * w + (w - inner) // 2
@@ -756,6 +762,8 @@ def build_live_scene(c, title):
         lut_settings = {"image_path": str(ASSETS / lut), "clut_amount": 1.0}
         if "スライドの色補正" in [f["filterName"] for f in c.get_source_filter_list(slide_scene).filters]:
             c.set_source_filter_settings(slide_scene, "スライドの色補正", lut_settings, True)
+            # 前の配信で会場の引きに切り替えたまま終わっていれば、色補正が切れている
+            c.set_source_filter_enabled(slide_scene, "スライドの色補正", True)
         else:
             c.create_source_filter(slide_scene, "スライドの色補正", "clut_filter", lut_settings)
 
@@ -832,7 +840,9 @@ def cmd_live(p):
 
     # 終わったら元のプロファイルに戻せるよう覚えておく（配信先は配信用のプロファイルにだけ書くので、いつもの設定は変わらない）
     save(LIVE, {"video_id": b["id"], "title": title, "started": dt.datetime.now().isoformat(timespec="seconds"),
-                "prev_profile": profiles.current_profile_name, "prev_scene": prev_scene})
+                "prev_profile": profiles.current_profile_name, "prev_scene": prev_scene,
+                # 配信はスライドを大きく出して始まり、右上のセルは LT 録画の手順が押したアングル
+                "view": "slide", "angle": route_angle(here.split(":")[0]) if moved else None})
     if profiles.current_profile_name != profile:
         c.set_current_profile(profile)
     c.set_stream_service_settings("rtmp_custom", {"server": info["ingestionAddress"], "key": info["streamName"]})
@@ -851,7 +861,7 @@ def cmd_live(p):
     deadline = time.time() + CFG["live"]["wait_live"]
     while stream_status(g, stream["id"]) != "active":
         if time.time() > deadline:
-            return {"video_id": b["id"], "scene": scene, "state": "noData"}
+            return {"video_id": b["id"], "scene": scene, "state": "noData", "view": "slide", "angle": load(LIVE).get("angle")}
         time.sleep(3)
     yt_json(g, "POST", f"/youtube/v3/liveBroadcasts/transition?broadcastStatus=live&id={b['id']}&part=status", None,
             "ライブへの切り替え")
@@ -862,7 +872,57 @@ def cmd_live(p):
         if state == "live":
             break
         time.sleep(3)
-    return {"video_id": b["id"], "scene": scene, "state": state}
+    return {"video_id": b["id"], "scene": scene, "state": state, "view": "slide", "angle": load(LIVE).get("angle")}
+
+
+def live_cells():
+    """配信中に大きな領域に出せる枠。slide はスライド（[edit.panes] の slide）、camera は数字キーでアングルを切り替えられる右上のセル"""
+    return {"slide": CFG["edit"]["panes"]["slide"], "camera": CFG["live"]["camera_cell"]}
+
+
+def route_angle(world_id):
+    """LT 録画の手順（routes）が最後に押すアングルの数字キー。配信を始めたときに右上のセルに出ているアングル"""
+    keys = [s["keys"] for s in CFG.get("routes", {}).get(world_id, {}).get("steps", []) if s.get("keys", "").isdigit()]
+    return int(keys[-1]) if keys else None
+
+
+def cmd_liveview(p):
+    """配信中に、シーン「ライブ配信」の大きな領域に出す 4 アングルの枠を切り替える（view: スライド⇔右上のセル）か、
+    右上のセルに出すアングルを数字キーで切り替える（angle: 1 スライドのアップ・2 会場の引き・3 手持ちカメラ）。
+    大きな領域は入れ子のシーン「ライブ配信 スライド」なので、その中のキャプチャのクロップを変える。
+    スライドの色補正（色あせを直す LUT）は、ほかの画に掛けると色が変わるので、スライドのときだけ掛ける。
+    今の view と angle は live.json に控えて返す（Bot がボタンの色に使う）"""
+    view, angle = p.get("view"), p.get("angle")
+    if view is not None and view not in live_cells():
+        raise UserError("切り替え先が不正です")
+    if angle is not None and angle not in CFG["live"]["angles"]:
+        raise UserError("アングルが不正です")
+    if view is None and angle is None:
+        raise UserError("切り替え先がありません")
+    c = obs()
+    live = load(LIVE) if LIVE.exists() else {}
+    if angle is not None:
+        if not vrchat_running():
+            raise UserError("VRChat が起動していません")
+        desktop_input(keys=str(angle))
+        live["angle"] = angle
+    if view is None:
+        save(LIVE, live)
+        log(f"ライブ配信の右上のセル アングル {angle}")
+        return {"view": live.get("view", "slide"), "angle": angle}
+    slide_scene = f"{CFG['live']['scene']} スライド"
+    if slide_scene not in [s["sceneName"] for s in c.get_scene_list().scenes]:
+        raise UserError("ライブ配信のシーンがありません（先に「🔴 配信開始」を押してください）")
+    capture = next((i for i in c.get_scene_item_list(slide_scene).scene_items if i.get("inputKind") == "game_capture"), None)
+    if not capture:
+        raise UserError(f"OBS のシーン「{slide_scene}」に VRChat の画面のキャプチャがありません")
+    c.set_scene_item_transform(slide_scene, capture["sceneItemId"], cell_crop(live_cells()[view]))
+    if "スライドの色補正" in [f["filterName"] for f in c.get_source_filter_list(slide_scene).filters]:
+        c.set_source_filter_enabled(slide_scene, "スライドの色補正", view == "slide")
+    live["view"] = view
+    save(LIVE, live)
+    log(f"ライブ配信の画面 {view}")
+    return {"view": view, "angle": live.get("angle")}
 
 
 def cmd_endlive(p):
@@ -952,7 +1012,8 @@ def cmd_status(p):
 
 
 BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "standby": cmd_standby, "pedestal": cmd_pedestal, "mark": cmd_mark, "end": cmd_end,
-                "stop": cmd_stop, "status": cmd_status, "live": cmd_live, "endlive": cmd_endlive}
+                "stop": cmd_stop, "status": cmd_status, "live": cmd_live, "endlive": cmd_endlive,
+                "liveview": cmd_liveview}
 
 
 # ---------- 編集 ----------

@@ -28,10 +28,14 @@ import {
   handleLiveEndConfirm,
   handleLiveStartButton,
   handleLiveStartModal,
+  handleLiveAngleButton,
+  handleLiveViewButton,
+  LIVE_ANGLE_BUTTON,
   LIVE_END_BUTTON,
   LIVE_END_CONFIRM,
   LIVE_START_BUTTON,
   LIVE_START_MODAL,
+  LIVE_VIEW_BUTTON,
 } from './live';
 import { startQueueRecorder } from './queue-recorder';
 import { handleInviteMeButton, VRC_INVITE_ME_BUTTON } from './vrc-invite';
@@ -62,6 +66,8 @@ export const instanceFeature: BotFeature = {
     [LIVE_START_BUTTON]: handleLiveStartButton,
     [LIVE_END_BUTTON]: handleLiveEndButton,
     [LIVE_END_CONFIRM]: handleLiveEndConfirm,
+    [LIVE_VIEW_BUTTON]: handleLiveViewButton,
+    [LIVE_ANGLE_BUTTON]: handleLiveAngleButton,
   },
   modals: {
     [LIVE_START_MODAL]: handleLiveStartModal,
