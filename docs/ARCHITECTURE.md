@@ -30,6 +30,7 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 | 開催告知 | `/post-announcement` | `features/meetup/commands/post-announcement.ts`・`src/x/quotePost.ts`・`src/vrchat/postGroupAnnouncement.ts` |
 | インスタンスと招待 | `/create-instance`・`/vrc-link`・「サブアカウントで入る」「自分に招待」ボタン | `features/instance/`（`commands/`・`vrc-launcher.ts`・`vrc-invite.ts`・`vrc-links.ts`）・`src/vrchat/createInstance.ts`・`recorder-pc/vrc-launcher/` |
 | LT の録画・ラジオ準備・待機場所・ペデスタル | 録画パネルのボタン（`/create-instance` の結果に付く）・「サブアカウントで入る」の続き | `features/instance/lt-recorder.ts`・`recorder-pc/lt-recorder/` |
+| YouTube ライブ（限定公開） | 「🔴 配信開始」ボタン（`/create-instance` の結果に付く） | `features/instance/live.ts`・`recorder-pc/lt-recorder/` |
 | LT の応募から告知まで | `/lt-apply`・`/lt-material`・フォーラムのポスト内のボタン・セレクト・モーダル・事前告知と開催告知 | `features/lt/`（外に見せるものは `features/lt/index.ts`）・`src/image-gen/` |
 | 告知画像 | `/generate-lt-image`・LT の素材がそろったとき | `features/lt/commands/generate-lt-image.ts`・`features/lt/announce-image.ts`・`src/image-gen/` |
 | 司会進行スライド | `/slides`・開催確認の YES | `features/slides/`・`src/canva/`・`src/video/` |

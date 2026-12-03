@@ -7,6 +7,8 @@ Bot からは Request-Recorder.ps1 経由で呼ばれ、結果を JSON 1 行で�
   end    {}                                             区切り（ここから次の mark までは捨てる）
   stop   {}                                             録画停止（編集・アップロードは pipeline タスクが続ける）
   status {}                                             最新セッションの状態
+  live   {"title": "...", "description": "..."}         集会のチャンネルに限定公開の枠を作り、OBS でいまのシーンの配信を始める
+  endlive {}                                            枠を終了して配信を止め、OBS のプロファイルを元に戻す
 
 手で使うもの:
   pipeline <セッション>   編集 → アップロード（タスク LT-Recorder-Pipeline から呼ばれる）
@@ -21,6 +23,7 @@ ROOT = Path(__file__).resolve().parent
 CFG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
 OUT = Path(os.path.expandvars(CFG["output"]["dir"]))
 LATEST = OUT / "latest.json"
+LIVE = OUT / "live.json"   # 「🔴 配信開始」で作った枠と、配信を始める前の OBS のプロファイル
 VRC_LOGS = Path(os.environ["USERPROFILE"]) / "AppData/LocalLow/VRChat/VRChat"
 ARCHIVE_POLICIES = ("public", "unlisted", "none")
 LOCATION_PATTERN = re.compile(r"^wrld_[0-9a-f-]{36}:[A-Za-z0-9]+(~[A-Za-z]+\([A-Za-z0-9_.-]+\))*$")
@@ -660,6 +663,110 @@ def cmd_pedestal(p):
     return {"moved": moved}
 
 
+def cmd_live(p):
+    """集会のチャンネルに限定公開のライブ枠を作り、OBS を配信用のプロファイルに切り替えて配信先をその配信キーにし、
+    いま出しているシーンのまま配信を始める。映像が YouTube に届いたら、枠をライブに切り替える。
+    （枠の自動開始は、映像が届いても 3 分近くライブにならなかったので使わない。2026-12-03 に試した）
+
+    いつものプロファイルは YouTube のアカウント連携で配信していて、連携があると OBS は「配信の管理」で枠を選ぶまで
+    配信を始めない（WebSocket から配信先を変えても連携は外れない）。そのため連携のない配信用のプロファイルを使う"""
+    title = str(p.get("title", "")).strip()[:100]
+    if not title:
+        raise UserError("タイトルがありません")
+    if "<" in title or ">" in title:
+        raise UserError("タイトルに < と > は使えません（YouTube が受け付けません）")
+    g = gateway()
+    if g is None:
+        raise UserError(f"{GATEWAY_FILE.name} が無いので配信できません")
+    c = obs()
+    if c.get_stream_status().output_active:
+        raise UserError("OBS がすでに配信中です")
+    profile = CFG["live"]["profile"]
+    profiles = c.get_profile_list()
+    if profile not in profiles.profiles:
+        raise UserError(f"OBS に配信用のプロファイル「{profile}」がありません（YouTube のアカウント連携のないプロファイルを作ってください）")
+
+    stream = live_stream(g)
+    info = stream["cdn"]["ingestionInfo"]
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    b = yt_json(g, "POST", "/youtube/v3/liveBroadcasts?part=snippet,status,contentDetails", {
+        "snippet": {"title": title, "description": str(p.get("description", ""))[:500], "scheduledStartTime": now},
+        "status": {"privacyStatus": CFG["live"]["privacy"], "selfDeclaredMadeForKids": False},
+        # プレビュー（モニターストリーム）を切ると、テストを挟まずにライブへ切り替えられる
+        "contentDetails": {"enableAutoStart": False, "enableAutoStop": True,
+                           "monitorStream": {"enableMonitorStream": False}},
+    }, "ライブ枠の作成")
+    yt_json(g, "POST", f"/youtube/v3/liveBroadcasts/bind?id={b['id']}&part=id&streamId={stream['id']}", None,
+            "配信キーとの紐付け")
+
+    # 終わったら元のプロファイルに戻せるよう覚えておく（配信先は配信用のプロファイルにだけ書くので、いつもの設定は変わらない）
+    save(LIVE, {"video_id": b["id"], "title": title, "started": dt.datetime.now().isoformat(timespec="seconds"),
+                "prev_profile": profiles.current_profile_name})
+    if profiles.current_profile_name != profile:
+        c.set_current_profile(profile)
+    c.set_stream_service_settings("rtmp_custom", {"server": info["ingestionAddress"], "key": info["streamName"]})
+    c.start_stream()
+    # OBS は始められないとき（設定が足りない・ダイアログが開いているなど）も黙って何もしないので、始まったかを確かめる
+    deadline = time.time() + 15
+    while not c.get_stream_status().output_active:
+        if time.time() > deadline:
+            restore_profile(c)
+            raise UserError("OBS が配信を始めませんでした（録画 PC の OBS にダイアログが出ていないか確かめてください）")
+        time.sleep(1)
+    scene = c.get_current_program_scene().current_program_scene_name
+    log(f"配信開始 {b['id']} {scene}")
+
+    # 映像が YouTube に届いたら、枠をライブに切り替え、ライブになるのを待って結果を返す。
+    # 届かないうちは切り替えられないので、待ちきれなければ配信は続けたまま、状態だけ返す
+    deadline = time.time() + CFG["live"]["wait_live"]
+    while stream_status(g, stream["id"]) != "active":
+        if time.time() > deadline:
+            return {"video_id": b["id"], "scene": scene, "state": "noData"}
+        time.sleep(3)
+    yt_json(g, "POST", f"/youtube/v3/liveBroadcasts/transition?broadcastStatus=live&id={b['id']}&part=status", None,
+            "ライブへの切り替え")
+    state = None
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        state = broadcast_status(g, b["id"])
+        if state == "live":
+            break
+        time.sleep(3)
+    return {"video_id": b["id"], "scene": scene, "state": state}
+
+
+def cmd_endlive(p):
+    c = obs()
+    st = c.get_stream_status()
+    if not st.output_active:
+        raise UserError("OBS は配信していません")
+    live = load(LIVE) if LIVE.exists() else {}
+    # 映像を止める前に枠を終了する（先に止めると、YouTube は映像が途切れたものとしてしばらく枠を開けたまま待つ）。
+    # すでに終わっている・ライブにならなかった枠は終了できないので、そのときは映像を止めるだけにする
+    g = gateway()
+    if g and live.get("video_id") and broadcast_status(g, live["video_id"]) in ("live", "liveStarting"):
+        yt_json(g, "POST", f"/youtube/v3/liveBroadcasts/transition?broadcastStatus=complete&id={live['video_id']}&part=status",
+                None, "枠の終了")
+    c.stop_stream()
+    # 配信が止まりきるまではプロファイルを変えられないので、止まるのを待ってから戻す
+    deadline = time.time() + 30
+    while c.get_stream_status().output_active and time.time() < deadline:
+        time.sleep(1)
+    live = restore_profile(c)
+    log(f"配信終了 {live.get('video_id')}")
+    return {"video_id": live.get("video_id"), "duration": fmt(st.output_duration / 1000)}
+
+
+def restore_profile(c):
+    """配信を始める前のプロファイルに戻し、live.json を返す"""
+    live = load(LIVE) if LIVE.exists() else {}
+    if prev := live.pop("prev_profile", None):
+        if c.get_profile_list().current_profile_name != prev:
+            c.set_current_profile(prev)
+        save(LIVE, live)
+    return live
+
+
 def cmd_mark(p):
     for key in ("lt_id", "title"):
         if not isinstance(p.get(key), str) or not p[key].strip():
@@ -713,7 +820,7 @@ def cmd_status(p):
 
 
 BOT_COMMANDS = {"start": cmd_start, "radio": cmd_radio, "standby": cmd_standby, "pedestal": cmd_pedestal, "mark": cmd_mark, "end": cmd_end,
-                "stop": cmd_stop, "status": cmd_status}
+                "stop": cmd_stop, "status": cmd_status, "live": cmd_live, "endlive": cmd_endlive}
 
 
 # ---------- 編集 ----------
@@ -1123,6 +1230,44 @@ def set_thumbnail(g, video_id, thumb):
                              Path(thumb).read_bytes(), {"Content-Type": ctype})
     if status != 200:
         raise yt_error("サムネイルの設定", status, res)
+
+
+def yt_json(g, method, path, body, what):
+    """JSON を送って JSON を受け取る呼び出し（ライブ配信の API）"""
+    data = json.dumps(body).encode() if body is not None else None
+    status, _, res = yt_call(g, method, path, data, {"Content-Type": "application/json"} if data else None)
+    if status == 403 and b"insufficient" in res.lower():
+        raise UserError(f"{what}に失敗しました。youtube-gateway の集会のアカウントにライブ配信の権限（youtube スコープ）がありません")
+    if status not in (200, 204):
+        raise yt_error(what, status, res)
+    return json.loads(res) if res else {}
+
+
+def stream_status(g, stream_id):
+    """配信キーに映像が届いているか（active なら届いている）"""
+    items = yt_json(g, "GET", f"/youtube/v3/liveStreams?part=status&id={stream_id}", None, "配信キーの状態の確認").get("items")
+    return items[0]["status"]["streamStatus"] if items else None
+
+
+def broadcast_status(g, video_id):
+    """枠の状態（ready・testing・liveStarting・live・complete など）"""
+    items = yt_json(g, "GET", f"/youtube/v3/liveBroadcasts?part=status&id={video_id}", None, "枠の状態の確認").get("items")
+    return items[0]["status"]["lifeCycleStatus"] if items else None
+
+
+def live_stream(g):
+    """OBS に設定する配信キー（liveStream）。[live] stream_title の名前のものを使い回し、無ければ作る"""
+    name = CFG["live"]["stream_title"]
+    res = yt_json(g, "GET", "/youtube/v3/liveStreams?part=id,snippet,cdn&mine=true&maxResults=50", None, "配信キーの確認")
+    for item in res.get("items", []):
+        if item["snippet"]["title"] == name:
+            return item
+    log(f"配信キー「{name}」を作成")
+    return yt_json(g, "POST", "/youtube/v3/liveStreams?part=snippet,cdn,contentDetails", {
+        "snippet": {"title": name},
+        "cdn": {"ingestionType": "rtmp", "resolution": "variable", "frameRate": "variable"},
+        "contentDetails": {"isReusable": True},
+    }, "配信キーの作成")
 
 
 def channel_name(g):

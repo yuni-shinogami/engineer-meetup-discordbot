@@ -136,6 +136,16 @@ steps = [
   { note = "ストリームカメラを開いて Spout に流す", stream_camera = true, zoom = 40, show_ui = true },
 ]
 
+# 「🔴 配信開始」での YouTube ライブ（集会のチャンネル）。OBS でいま出しているシーンをそのまま配信する。
+# 配信キーは stream_title の名前のものを使い回し、無ければ作る。配信のあいだだけ OBS を profile に切り替えて
+# 配信先をそのキーにし、終わったら元のプロファイルに戻す。いつものプロファイルは YouTube のアカウント連携で配信していて、
+# 連携があると OBS は「配信の管理」で枠を選ぶまで配信しないので、profile は連携を外したもの（いつものものを複製して作る）
+[live]
+privacy = "unlisted"
+profile = "ゆにSub配信用"
+stream_title = "ゆにSub 配信（Bot）"
+wait_live = 60            # 配信を始めてから、映像が YouTube に届くのを待つ秒数（Bot の待ち時間に収まるように）
+
 # ゆにSub の待機場所（役割がないとき）。lt.py standby で実行する。書き方は routes と同じで、ほかに
 #   stand = true  伏せ・しゃがみを立ちに戻す（ワールドが出す頭の高さを見て C・Z を押す。基準は [vrchat] の stand_ratio・prone_ratio）
 #   look = 角度   上下の視線を合わせる（0 で水平、上が +）

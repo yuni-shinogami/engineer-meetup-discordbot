@@ -95,7 +95,7 @@ describe('サブアカウントで入るボタン', () => {
 });
 
 describe('LT録画開始ボタン', () => {
-  it('録画用の鍵が設定されていれば、入室ボタンの隣に本番かどうか付きの録画開始とラジオ準備を、2 行目に待機場所とペデスタルを出す', async () => {
+  it('録画用の鍵が設定されていれば、入室ボタンの隣に本番かどうか付きの録画開始とラジオ準備を、2 行目に待機場所・ペデスタル・配信開始を出す', async () => {
     mocks.config.vrcLauncherSshTarget = 'user@vrchat-pc';
     mocks.config.vrcLauncherSshKey = '/path/to/key';
     mocks.config.ltRecorderSshTarget = 'user@vrchat-pc';
@@ -106,7 +106,7 @@ describe('LT録画開始ボタン', () => {
 
     expect(buttonIds(i)).toEqual([
       'vrc:invite-me:45350', 'vrc:join-sub:45350', 'ltrec:start:45350:0', 'ltrec:radio:45350',
-      'ltrec:standby:45350', 'ltrec:pedestal:45350',
+      'ltrec:standby:45350', 'ltrec:pedestal:45350', 'live:start',
     ]);
     // ボタンは 1 行 5 個までなので、サブアカウントを動かすボタンは 2 行目
     const last = lastReply(i);

@@ -1,0 +1,133 @@
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonInteraction,
+  ButtonStyle,
+  LabelBuilder,
+  ModalBuilder,
+  ModalSubmitInteraction,
+  TextInputBuilder,
+  TextInputStyle,
+} from 'discord.js';
+import { buildCustomId } from '../../interactions';
+import { formatError, requireOperatorRole } from '../../shared/interaction';
+import { formatDateKey, formatSlashDate } from '../../shared/meetup-dates';
+import { callRecorder } from './lt-recorder';
+
+/**
+ * ゆにSub（録画 PC）の OBS から、集会の YouTube チャンネルに限定公開でライブ配信する。
+ * コラボ企画や、普段のイベントで急に配信したくなったとき用。配信するのは OBS でいま出しているシーンなので、
+ * 画は「📻 ラジオ準備」などで整えてから押す。
+ *
+ * 「🔴 配信開始」→ タイトルを入れるモーダル → 録画 PC が枠を作って配信を始める →「⏹ 配信終了」で止める。
+ */
+export const LIVE_START_BUTTON = 'live:start';
+export const LIVE_START_MODAL = 'live:start-modal';
+export const LIVE_END_BUTTON = 'live:end';
+export const LIVE_END_CONFIRM = 'live:end-ok';
+
+/** タイトルの初期値に入れる集会名。 */
+const EVENT_NAME = 'エンジニア集会';
+
+export function liveStartButton(): ButtonBuilder {
+  return new ButtonBuilder()
+    .setCustomId(LIVE_START_BUTTON)
+    .setLabel('🔴 配信開始')
+    .setStyle(ButtonStyle.Secondary);
+}
+
+function liveEndRow(): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(LIVE_END_BUTTON).setLabel('⏹ 配信終了').setStyle(ButtonStyle.Danger),
+  );
+}
+
+export function buildLiveModal(now: Date = new Date()): ModalBuilder {
+  return new ModalBuilder()
+    .setCustomId(LIVE_START_MODAL)
+    .setTitle('YouTube ライブ（限定公開）')
+    .addLabelComponents(
+      new LabelBuilder()
+        .setLabel('配信のタイトル')
+        .setDescription('集会の YouTube チャンネルに限定公開で配信します。OBS でいま出しているシーンがそのまま映ります')
+        .setTextInputComponent(new TextInputBuilder()
+          .setCustomId('title')
+          .setStyle(TextInputStyle.Short)
+          .setValue(`${EVENT_NAME} ライブ配信 ${formatSlashDate(formatDateKey(now))}`)
+          .setMaxLength(100)
+          .setRequired(true)),
+      new LabelBuilder()
+        .setLabel('説明欄')
+        .setTextInputComponent(new TextInputBuilder()
+          .setCustomId('description')
+          .setStyle(TextInputStyle.Paragraph)
+          .setMaxLength(500)
+          .setRequired(false)),
+    );
+}
+
+export async function handleLiveStartButton(interaction: ButtonInteraction) {
+  if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
+  await interaction.showModal(buildLiveModal());
+}
+
+export async function handleLiveStartModal(interaction: ModalSubmitInteraction) {
+  if (!await requireOperatorRole(interaction, '❌ この操作をする権限がありません。')) return;
+  const title = interaction.fields.getTextInputValue('title').trim();
+  const description = interaction.fields.getTextInputValue('description').trim();
+
+  await interaction.deferReply();
+  try {
+    await interaction.editReply('🔴 YouTube に限定公開の枠を作り、録画 PC の OBS で配信を始めています（1 分ほどかかります）…');
+    const result = await callRecorder<{ video_id: string; scene: string; state: string | null }>(
+      'live', { title, description },
+    );
+    const url = `https://youtu.be/${result.video_id}`;
+    await interaction.editReply({
+      content: [
+        result.state === 'live'
+          ? `🔴 ライブ配信を始めました（限定公開）: **${title}**`
+          : `🟡 配信を始めましたが、YouTube 側はまだライブになっていません（${result.state ?? '状態不明'}）。少し待ってから URL を開いて確かめてください。`,
+        url,
+        `配信しているのは OBS のシーン「${result.scene}」です。URL は限定公開なので、共有する場所に気をつけてください。`,
+      ].join('\n'),
+      components: [liveEndRow()],
+    });
+  } catch (error) {
+    console.error('handleLiveStartModal failed:', error);
+    await interaction.editReply(formatError(error));
+  }
+}
+
+export async function handleLiveEndButton(interaction: ButtonInteraction) {
+  if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
+  await interaction.reply({
+    content: 'ライブ配信を終了しますか？終了すると YouTube の枠も閉じ、同じ URL では再開できません。',
+    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(buildCustomId(LIVE_END_CONFIRM, interaction.message.id))
+        .setLabel('配信を終了する')
+        .setStyle(ButtonStyle.Danger),
+    )],
+    ephemeral: true,
+  });
+}
+
+export async function handleLiveEndConfirm(interaction: ButtonInteraction, args: string[]) {
+  if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
+  await interaction.update({ content: '⏹ 配信を終了しています…', components: [] });
+  try {
+    const result = await callRecorder<{ video_id: string | null; duration: string }>('endlive');
+    const url = result.video_id ? ` https://youtu.be/${result.video_id}` : '';
+    await interaction.editReply(`⏹ 配信を終了しました（${result.duration}）。`);
+    // 開始の報告からボタンを外し、終わったことを残す
+    const message = await interaction.channel?.messages.fetch(args[0] ?? '').catch(() => null);
+    await message?.edit({
+      content: `${message.content}\n\n⏹ 配信を終了しました（${result.duration}）。アーカイブは限定公開のまま残ります。${url}`,
+      components: [],
+    });
+  } catch (error) {
+    console.error('handleLiveEndConfirm failed:', error);
+    await interaction.editReply(formatError(error));
+  }
+}
