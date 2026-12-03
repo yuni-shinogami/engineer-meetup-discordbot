@@ -65,7 +65,7 @@ VRChat へのログイン（メインアカウントのパスワード・2FA・c
 ゲートウェイの `VRC_GATEWAY_URL/api/1/<VRChat API のパス>` を `VRC_GATEWAY_TOKEN` 付きで呼びます。
 Bot はパスワードも 2FA の秘密鍵も持ちません。
 
-ゲートウェイは Bot に許した API（インスタンス作成・招待・フレンド・ユーザー取得・グループ掲示板への投稿など）だけを中継し、
+ゲートウェイは Bot に許した API（インスタンス作成・インスタンス情報の取得（`GET /instances/*`、`/status` の待機列）・招待・フレンド・ユーザー取得・グループ掲示板への投稿など）だけを中継し、
 それ以外は 403 を返します。**VRChat の新しい API を使うときは、ゲートウェイの `clients.json` の
 `engineer-meetup-bot` の `allow` にも足してください。** ゲートウェイがログインできないときは、
 各コマンドが「VRChat 認証エラー: vrchat-gateway が VRChat にログインできません: …」と返します。

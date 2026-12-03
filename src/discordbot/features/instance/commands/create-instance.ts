@@ -3,6 +3,7 @@ import { config } from '../../../config';
 import { storage } from '../../../storage';
 import { vrcLinkStore } from '../vrc-links';
 import { isVrcLauncherConfigured, joinSubButton } from '../vrc-launcher';
+import { describeQueue } from '../instance-queue';
 import { liveStartButton } from '../live';
 import { isLtRecorderConfigured, ltRecordStartButton, pedestalButton, radioPrepButton, standbyButton } from '../lt-recorder';
 import { describeInvites, inviteMeButton } from '../vrc-invite';
@@ -44,6 +45,7 @@ export async function handleCreateInstanceCommand(interaction: ChatInputCommandI
       `✅ インスタンスが作成されました！ (${isProd ? '本番' : 'テスト'})`,
       '',
       `**招待URL:** ${result.inviteUrl}`,
+      describeQueue(result.queueEnabled),
       ...describeInvites(result.invites),
     ];
     if (!link) {

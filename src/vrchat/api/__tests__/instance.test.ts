@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGroupPlusInstance, inviteSelf, inviteUser } from '../instance';
+import { createGroupPlusInstance, fetchInstanceStatus, inviteSelf, inviteUser } from '../instance';
 import type { VRChatClient } from '../client';
 
 function makeClient(postImpl: (...args: unknown[]) => unknown): { client: VRChatClient; post: ReturnType<typeof vi.fn> } {
@@ -78,6 +78,55 @@ describe('createGroupPlusInstance', () => {
   it('ステータスが200以外ならエラーを投げる', async () => {
     const { client } = makeClient(async () => ({ status: 400, data: { error: 'bad request' } }));
     await expect(createGroupPlusInstance(client, 'wrld_1', 'grp_1')).rejects.toThrow('インスタンス作成失敗 (400)');
+  });
+});
+
+describe('createGroupPlusInstance の待機列', () => {
+  it('頼んだ値ではなく、VRChat が実際に作った設定（応答の queueEnabled）を返す', async () => {
+    const { client } = makeClient(async () => ({
+      status: 200,
+      data: { location: 'wrld_1:99999~group(grp_1)', instanceId: '99999', queueEnabled: false },
+    }));
+
+    const result = await createGroupPlusInstance(client, 'wrld_1', 'grp_1', 'jp', true);
+    expect(result.queueEnabled).toBe(false);
+  });
+
+  it('応答に無ければ null', async () => {
+    const { client } = makeClient(async () => ({ status: 200, data: { location: 'wrld_1:99999~group(grp_1)' } }));
+
+    expect((await createGroupPlusInstance(client, 'wrld_1', 'grp_1')).queueEnabled).toBeNull();
+  });
+});
+
+describe('fetchInstanceStatus', () => {
+  function getClient(response: { status: number; data: unknown }) {
+    const get = vi.fn(async () => response);
+    return { client: { http: { get } } as unknown as VRChatClient, get };
+  }
+
+  it('location をそのままパスにして、待機列・並んでいる人数・在室人数を読む', async () => {
+    const { client, get } = getClient({
+      status: 200,
+      data: { queueEnabled: true, queueSize: 2, userCount: 80, capacity: 80, closedAt: null },
+    });
+
+    const status = await fetchInstanceStatus(client, 'wrld_1:86674~group(grp_1)~groupAccessType(plus)~region(jp)');
+
+    expect(get).toHaveBeenCalledWith('/instances/wrld_1:86674~group(grp_1)~groupAccessType(plus)~region(jp)');
+    expect(status).toEqual({ queueEnabled: true, queueSize: 2, userCount: 80, capacity: 80, closedAt: null });
+  });
+
+  it('userCount が無ければ n_users を使う', async () => {
+    const { client } = getClient({ status: 200, data: { queueEnabled: false, n_users: 7 } });
+
+    expect((await fetchInstanceStatus(client, 'wrld_1:1')).userCount).toBe(7);
+  });
+
+  it('ゲートウェイに許されていなければ、それとわかるエラーにする', async () => {
+    const { client } = getClient({ status: 403, data: { error: 'forbidden' } });
+
+    await expect(fetchInstanceStatus(client, 'wrld_1:1')).rejects.toThrow('GET /instances/*');
   });
 });
 

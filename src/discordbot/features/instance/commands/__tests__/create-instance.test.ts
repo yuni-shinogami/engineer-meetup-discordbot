@@ -77,6 +77,28 @@ beforeEach(() => {
     inviteUrl: 'https://vrchat.com/i/abcd',
     location: LOCATION,
     invites: [{ userId: 'usr_sub', label: 'サブアカウント', status: 'sent' }],
+    queueEnabled: true,
+  });
+});
+
+describe('待機列', () => {
+  it('VRChat が待機列をオンで作ったかを結果に出す', async () => {
+    const i = interaction();
+
+    await handleCreateInstanceCommand(i);
+
+    expect(reply(i)).toContain('待機列: ✅ オン');
+  });
+
+  it('オフで作られていたら、満員で入れなくなることを知らせる', async () => {
+    mocks.createInstance.mockResolvedValue({
+      inviteUrl: 'https://vrchat.com/i/abcd', location: LOCATION, invites: [], queueEnabled: false,
+    });
+    const i = interaction();
+
+    await handleCreateInstanceCommand(i);
+
+    expect(reply(i)).toContain('待機列: ⚠️ オフ');
   });
 });
 

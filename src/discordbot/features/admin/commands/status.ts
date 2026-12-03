@@ -10,6 +10,7 @@ import { ltStore } from '../../lt/index';
 import { LT_STATUSES } from '../../lt/index';
 import { requireOperatorRole } from '../../../shared/interaction';
 import { formatNextRun } from '../next-run';
+import { describeLatestQueue } from '../../instance/index';
 
 export const statusCommand = new SlashCommandBuilder()
   .setName('status')
@@ -32,6 +33,9 @@ export async function handleStatusCommand(interaction: ChatInputCommandInteracti
   const vrcChecks = [
     `${vrcStateOk ? ok : ng} VRChat 統合 (VRC_STATE_DIR): \`${config.vrcStateDir || '未設定'}\``,
   ];
+
+  // 待機列は満員になるまで VRChat の画面に出ないので、VRChat に問い合わせて確かめる
+  const queueLine = config.vrcStateDir ? await describeLatestQueue() : '🚶 待機列: VRChat 統合が未設定';
 
   const channelChecks = await Promise.all([
     { label: '運営チャンネル', id: config.operationsChannelId },
@@ -86,6 +90,7 @@ export async function handleStatusCommand(interaction: ChatInputCommandInteracti
     `・開催予定: ${storage.isScheduled ? `${ok} YES（木曜19時に事前告知を自動投稿）` : `${ng} NO（未設定 or キャンセル済み）`}`,
     `・事前告知URL: ${storage.preAnnouncePostUrl ?? '未投稿（/pre-announce で投稿）'}`,
     `・招待URL: ${storage.lastInviteUrl ?? '未設定（/create-instance で発行）'}`,
+    `・${queueLine}`,
     '',
     '**X (Twitter) 統合**',
     ...xChecks,
