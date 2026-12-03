@@ -132,6 +132,10 @@ export const config = {
    * Developer Portal で有効にしてから true にする。有効にしないまま true にすると Bot がログインできない。
    */
   activityMemberEvents: boolEnv('ACTIVITY_MEMBER_EVENTS', false),
+
+  // --- インスタンスの待機列の記録（features/instance/queue-recorder.ts） ---
+  /** 1 分ごとの待機列と人数の記録（<作った日>-<インスタンス ID>.jsonl）の置き場所。engineer-meetup-analytics が取り込む */
+  queueDir: process.env.QUEUE_DIR || './state/queue',
 };
 
 export function ltForumChannelId(isProd: boolean): string {

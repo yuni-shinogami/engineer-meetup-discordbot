@@ -1,3 +1,4 @@
+import { config } from '../../config';
 import type { BotFeature } from '../../interactions';
 import { createInstanceCommand, handleCreateInstanceCommand } from './commands/create-instance';
 import { handleVrcLinkCommand, vrcLinkCommand } from './commands/vrc-link';
@@ -32,6 +33,7 @@ import {
   LIVE_START_BUTTON,
   LIVE_START_MODAL,
 } from './live';
+import { startQueueRecorder } from './queue-recorder';
 import { handleInviteMeButton, VRC_INVITE_ME_BUTTON } from './vrc-invite';
 import { VRC_JOIN_SUB_BUTTON } from './vrc-launcher';
 
@@ -63,5 +65,9 @@ export const instanceFeature: BotFeature = {
   },
   modals: {
     [LIVE_START_MODAL]: handleLiveStartModal,
+  },
+  // 本番のインスタンスの待機列と人数を 1 分おきに記録する（engineer-meetup-analytics が取り込む）
+  onReady: async () => {
+    if (config.vrcStateDir) startQueueRecorder();
   },
 };
