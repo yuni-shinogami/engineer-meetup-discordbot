@@ -17,6 +17,7 @@ import {
   handleLiveEndConfirm,
   handleLiveStartButton,
   handleLiveStartModal,
+  handleLiveAngleButton,
   handleLiveViewButton,
   liveRows,
   liveStartButton,
@@ -81,7 +82,7 @@ describe('配信開始', () => {
   });
 
   it('タイトルと説明欄を録画 PC に送り、URL と終了ボタンを返す', async () => {
-    mocks.callRecorder.mockResolvedValue({ video_id: 'abc123', scene: 'エンジニア集会アフターラジオ', state: 'live' });
+    mocks.callRecorder.mockResolvedValue({ video_id: 'abc123', scene: 'エンジニア集会アフターラジオ', state: 'live', view: 'slide', angle: 2 });
     const i = modal({ title: 'pixiv コラボ', description: '説明' });
 
     await handleLiveStartModal(i);
@@ -91,7 +92,7 @@ describe('配信開始', () => {
     expect(reply.content).toContain('ライブ配信を始めました');
     expect(reply.content).toContain('https://youtu.be/abc123');
     expect(reply.content).toContain('エンジニア集会アフターラジオ');
-    expect(customIds(reply)).toEqual(['live:view:slide', 'live:view:wide', 'live:end']);
+    expect(customIds(reply)).toEqual(['live:view:slide', 'live:view:camera', 'live:angle:1', 'live:angle:2', 'live:angle:3', 'live:end']);
   });
 
   it('YouTube 側がまだライブになっていなければ、そう伝えたうえで URL と終了ボタンは出す', async () => {
@@ -103,7 +104,7 @@ describe('配信開始', () => {
     const reply = lastReply(i);
     expect(reply.content).toContain('まだライブになっていません');
     expect(reply.content).toContain('https://youtu.be/abc123');
-    expect(customIds(reply)).toEqual(['live:view:slide', 'live:view:wide', 'live:end']);
+    expect(customIds(reply)).toEqual(['live:view:slide', 'live:view:camera', 'live:angle:1', 'live:angle:2', 'live:angle:3', 'live:end']);
   });
 
   it('始められなければ理由を返す', async () => {
@@ -153,29 +154,61 @@ describe('配信終了', () => {
   });
 });
 
-describe('大きな画面の切り替え', () => {
-  it('今出している枠のボタンを青くする', () => {
-    const rows = liveRows('wide').map(row => row.toJSON().components as { custom_id: string; style: number }[]);
-    expect(rows[0]!.map(b => [b.custom_id, b.style])).toEqual([['live:view:slide', 2], ['live:view:wide', 1]]);
-    expect(rows[1]!.map(b => b.custom_id)).toEqual(['live:end']);
+describe('大きな画面と右上のセルの切り替え', () => {
+  type Btn = { custom_id: string; style: number };
+  const styles = (rows: { toJSON(): { components: unknown[] } }[]) =>
+    rows.map(row => (row.toJSON().components as Btn[]).map(b => [b.custom_id, b.style]));
+
+  it('今出している枠とアングルのボタンを青くする', () => {
+    expect(styles(liveRows({ view: 'camera', angle: 3 }))).toEqual([
+      [['live:view:slide', 2], ['live:view:camera', 1]],
+      [['live:angle:1', 2], ['live:angle:2', 2], ['live:angle:3', 1]],
+      [['live:end', 4]],
+    ]);
   });
 
-  it('録画 PC に切り替え先を送り、押したメッセージのボタンを今の枠に合わせる', async () => {
-    mocks.callRecorder.mockResolvedValue({ view: 'wide' });
+  it('アングルがわからなければ、どのアングルも青くしない', () => {
+    expect(styles(liveRows({ view: 'slide', angle: null }))[1]!.every(([, style]) => style === 2)).toBe(true);
+  });
+
+  it('配信開始の結果のボタンは、録画 PC が返した今の状態に合わせる', async () => {
+    mocks.callRecorder.mockResolvedValue({ video_id: 'abc123', scene: 'ライブ配信', state: 'live', view: 'slide', angle: 2 });
+    const i = modal({ title: 'テスト' });
+
+    await handleLiveStartModal(i);
+
+    const reply = lastReply(i) as unknown as { components: { toJSON(): { components: unknown[] } }[] };
+    expect(styles(reply.components)[1]).toEqual([['live:angle:1', 2], ['live:angle:2', 1], ['live:angle:3', 2]]);
+  });
+
+  it('大きな画面を右上のセルに切り替え、押したメッセージのボタンを録画 PC が返した状態に合わせる', async () => {
+    mocks.callRecorder.mockResolvedValue({ view: 'camera', angle: 2 });
     const i = button();
 
-    await handleLiveViewButton(i, ['wide']);
+    await handleLiveViewButton(i, ['camera']);
 
     expect(i.deferUpdate).toHaveBeenCalled();
-    expect(mocks.callRecorder).toHaveBeenCalledWith('liveview', { view: 'wide' });
-    const edited = i.editReply.mock.calls[0]![0] as { components: { toJSON(): { components: { custom_id: string; style: number }[] } }[] };
-    expect(edited.components[0]!.toJSON().components.find(b => b.custom_id === 'live:view:wide')!.style).toBe(1);
+    expect(mocks.callRecorder).toHaveBeenCalledWith('liveview', { view: 'camera' });
+    const edited = i.editReply.mock.calls[0]![0] as { components: { toJSON(): { components: unknown[] } }[] };
+    expect(styles(edited.components)[0]).toEqual([['live:view:slide', 2], ['live:view:camera', 1]]);
   });
 
-  it('知らない切り替え先は何もしない', async () => {
+  it('右上のセルのアングルを数字キーで切り替える', async () => {
+    mocks.callRecorder.mockResolvedValue({ view: 'camera', angle: 3 });
+    const i = button();
+
+    await handleLiveAngleButton(i, ['3']);
+
+    expect(mocks.callRecorder).toHaveBeenCalledWith('liveview', { angle: 3 });
+    const edited = i.editReply.mock.calls[0]![0] as { components: { toJSON(): { components: unknown[] } }[] };
+    expect(styles(edited.components)[1]).toEqual([['live:angle:1', 2], ['live:angle:2', 2], ['live:angle:3', 1]]);
+  });
+
+  it('知らない枠やアングルは何もしない', async () => {
     const i = button();
 
     await handleLiveViewButton(i, ['speaker']);
+    await handleLiveAngleButton(i, ['9']);
 
     expect(mocks.callRecorder).not.toHaveBeenCalled();
     expect(i.deferUpdate).not.toHaveBeenCalled();
@@ -185,7 +218,7 @@ describe('大きな画面の切り替え', () => {
     mocks.callRecorder.mockRejectedValue(new Error('ライブ配信のシーンがありません'));
     const i = button();
 
-    await handleLiveViewButton(i, ['wide']);
+    await handleLiveViewButton(i, ['camera']);
 
     expect(i.editReply).not.toHaveBeenCalled();
     expect(i.followUp).toHaveBeenCalledWith(expect.objectContaining({ ephemeral: true, content: expect.stringContaining('ライブ配信のシーンがありません') }));

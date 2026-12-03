@@ -28,7 +28,9 @@ import {
   handleLiveEndConfirm,
   handleLiveStartButton,
   handleLiveStartModal,
+  handleLiveAngleButton,
   handleLiveViewButton,
+  LIVE_ANGLE_BUTTON,
   LIVE_END_BUTTON,
   LIVE_END_CONFIRM,
   LIVE_START_BUTTON,
@@ -65,6 +67,7 @@ export const instanceFeature: BotFeature = {
     [LIVE_END_BUTTON]: handleLiveEndButton,
     [LIVE_END_CONFIRM]: handleLiveEndConfirm,
     [LIVE_VIEW_BUTTON]: handleLiveViewButton,
+    [LIVE_ANGLE_BUTTON]: handleLiveAngleButton,
   },
   modals: {
     [LIVE_START_MODAL]: handleLiveStartModal,
