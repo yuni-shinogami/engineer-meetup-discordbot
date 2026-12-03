@@ -37,7 +37,8 @@ export async function handleCreateInstanceCommand(interaction: ChatInputCommandI
     const result = await createInstance(isProd, config.vrcStateDir, { extraInvites });
     console.log(`Instance created: ${result.inviteUrl}`);
 
-    storage.lastInviteUrl = result.inviteUrl;
+    // テストのインスタンスは別に控える（本番の /post-announcement が告知する URL を上書きしない）
+    storage.announcement(isProd).lastInviteUrl = result.inviteUrl;
 
     const lines = [
       `✅ インスタンスが作成されました！ (${isProd ? '本番' : 'テスト'})`,

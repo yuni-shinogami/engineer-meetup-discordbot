@@ -1,7 +1,7 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle } from 'discord.js';
 import { buildCustomId } from '../../interactions';
 import { formatError, requireOperatorRole } from '../../shared/interaction';
-import { instanceNameOf, readLatest } from './vrc-launcher';
+import { findLatest, instanceNameOf } from './vrc-launcher';
 import { vrcLinkStore } from './vrc-links';
 import { AuthError, inviteToInstance, InviteOutcome } from '../../../vrchat/createInstance';
 
@@ -60,8 +60,8 @@ export function inviteMeButton(location: string): ButtonBuilder {
 export async function handleInviteMeButton(interaction: ButtonInteraction, args: string[]) {
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
 
-  const latest = readLatest();
-  if (!latest || instanceNameOf(latest.location) !== args[0]) {
+  const latest = findLatest(args[0]);
+  if (!latest) {
     await interaction.reply({
       content: 'ℹ️ このボタンのインスタンスは、その後に作成したインスタンスに置き換わっています。最新の /create-instance の結果から押してください。',
       ephemeral: true,

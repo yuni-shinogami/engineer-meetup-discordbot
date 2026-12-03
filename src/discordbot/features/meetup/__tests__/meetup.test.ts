@@ -21,6 +21,10 @@ vi.mock('../../../storage', () => ({
     lastTweetId: null as string | null,
     preAnnouncePostUrl: null as string | null,
     preAnnounceMissed: false,
+    test: { lastTweetId: null as string | null, preAnnouncePostUrl: null as string | null, lastInviteUrl: null as string | null },
+    announcement(isProd: boolean) {
+      return isProd ? this : this.test;
+    },
   },
 }));
 
@@ -62,6 +66,8 @@ describe('executePreAnnounce', () => {
     mockedPostAnnouncement.mockClear();
     storage.lastTweetId = null;
     storage.preAnnouncePostUrl = null;
+    storage.announcement(false).lastTweetId = null;
+    storage.announcement(false).preAnnouncePostUrl = null;
   });
 
   afterEach(() => {
@@ -107,6 +113,18 @@ describe('executePreAnnounce', () => {
 
     expect(mockedPostAnnouncement).toHaveBeenCalledWith(expect.any(String), false);
     expect(url).toBe('https://x.com/TestAccount/status/tweet-id-123');
+  });
+
+  it('テストの事前告知はテスト用に控え、本番の引用元と見送りの記録には触れない', async () => {
+    storage.lastTweetId = 'prod-tweet';
+    storage.preAnnounceMissed = true;
+
+    await executePreAnnounce(false);
+
+    expect(storage.announcement(false).lastTweetId).toBe('tweet-id-123');
+    expect(storage.announcement(false).preAnnouncePostUrl).toBe('https://x.com/TestAccount/status/tweet-id-123');
+    expect(storage.lastTweetId).toBe('prod-tweet');
+    expect(storage.preAnnounceMissed).toBe(true);
   });
 
   it('xAccount が未設定の場合は tweetId をそのまま URL 扱いにする', async () => {

@@ -19,7 +19,7 @@ vi.mock('../../../shared/interaction', () => ({
   formatError: (e: unknown) => `❌ エラーが発生しました: ${e instanceof Error ? e.message : String(e)}`,
 }));
 
-import { handleJoinSubButton, instanceNameOf, requestSubAccountJoin, waitSubAccountJoin } from '../vrc-launcher';
+import { findLatest, handleJoinSubButton, instanceNameOf, requestSubAccountJoin, waitSubAccountJoin } from '../vrc-launcher';
 
 const LOCATION = 'wrld_585f45ea-c6a6-4ba5-ad6a-188dd822f574:45350~group(grp_5a802e77-a436-491a-9edb-39fca4ff7805)~groupAccessType(plus)~region(jp)';
 
@@ -61,6 +61,32 @@ beforeEach(() => {
 describe('instanceNameOf', () => {
   it('location からインスタンス名だけを取り出す', () => {
     expect(instanceNameOf(LOCATION)).toBe('45350');
+  });
+});
+
+describe('findLatest', () => {
+  const TEST_LOCATION = 'wrld_585f45ea-c6a6-4ba5-ad6a-188dd822f574:99999~group(grp_5a802e77-a436-491a-9edb-39fca4ff7805)~groupAccessType(plus)~region(jp)';
+
+  /** 本番とテストの最新のインスタンスの控え。無いものは読めない（ファイルが無い）扱い */
+  function latestFiles(files: Record<string, string>) {
+    mocks.readFileSync.mockImplementation((path: string) => {
+      const name = Object.keys(files).find(file => path.endsWith(`/${file}`));
+      if (!name) throw new Error('ENOENT');
+      return JSON.stringify({ location: files[name] });
+    });
+  }
+
+  it('テストで /create-instance をしても、本番のインスタンスのボタンは最新のまま使える', () => {
+    latestFiles({ 'latest.json': LOCATION, 'latest-test.json': TEST_LOCATION });
+
+    expect(findLatest('45350')?.location).toBe(LOCATION);
+    expect(findLatest('99999')?.location).toBe(TEST_LOCATION);
+  });
+
+  it('どちらの最新でもないインスタンスのボタンは古いとみなす', () => {
+    latestFiles({ 'latest.json': LOCATION });
+
+    expect(findLatest('11111')).toBeNull();
   });
 });
 

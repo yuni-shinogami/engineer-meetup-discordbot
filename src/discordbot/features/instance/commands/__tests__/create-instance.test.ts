@@ -4,7 +4,13 @@ import type { ChatInputCommandInteraction } from 'discord.js';
 const mocks = vi.hoisted(() => ({
   createInstance: vi.fn(),
   store: { get: vi.fn() },
-  storage: { lastInviteUrl: null as string | null },
+  storage: {
+    lastInviteUrl: null as string | null,
+    test: { lastTweetId: null as string | null, preAnnouncePostUrl: null as string | null, lastInviteUrl: null as string | null },
+    announcement(isProd: boolean) {
+      return isProd ? this : this.test;
+    },
+  },
   config: {
     vrcStateDir: '/state',
     vrcLauncherSshTarget: '',
@@ -135,7 +141,16 @@ describe('handleCreateInstanceCommand', () => {
     expect(mocks.createInstance).toHaveBeenCalledWith(false, '/state', { extraInvites: [] });
     expect(reply(i)).toContain('https://vrchat.com/i/abcd');
     expect(reply(i)).toContain('/vrc-link set');
-    expect(mocks.storage.lastInviteUrl).toBe('https://vrchat.com/i/abcd');
+  });
+
+  it('テストのインスタンスの招待 URL はテスト用に控え、本番の告知が使う URL は上書きしない', async () => {
+    mocks.storage.lastInviteUrl = 'https://vrchat.com/i/prod';
+    const i = interaction();
+
+    await handleCreateInstanceCommand(i);
+
+    expect(mocks.storage.test.lastInviteUrl).toBe('https://vrchat.com/i/abcd');
+    expect(mocks.storage.lastInviteUrl).toBe('https://vrchat.com/i/prod');
   });
 
   it('招待できた相手をまとめて 1 行で報告する', async () => {

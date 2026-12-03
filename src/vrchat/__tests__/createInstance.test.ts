@@ -12,7 +12,10 @@ vi.mock('../api/instance', () => ({
   createGroupPlusInstance: mocks.createGroupPlusInstance,
   inviteSelf: mocks.inviteSelf,
 }));
-vi.mock('../internal/state', () => ({ saveLatest: mocks.saveLatest }));
+vi.mock('../internal/state', () => ({
+  saveLatest: mocks.saveLatest,
+  latestFileName: (isProd: boolean) => (isProd ? 'latest.json' : 'latest-test.json'),
+}));
 vi.mock('../actions/invite', () => ({ inviteWithFriendCheck: mocks.inviteWithFriendCheck }));
 vi.mock('../session', () => ({
   AuthError: class AuthError extends Error {},
@@ -69,6 +72,13 @@ describe('createInstance', () => {
 
   // 招待で落ちて state が残らないと、インスタンスは立っているのに /post-announcement が
   // 「未作成」で失敗する。保存は招待より先でなければならない
+  it('テストのインスタンスは本番とは別のファイルに控える', async () => {
+    await createInstance(true, '/state', {});
+    await createInstance(false, '/state', {});
+
+    expect(mocks.saveLatest.mock.calls.map(call => call[0])).toEqual(['/state/latest.json', '/state/latest-test.json']);
+  });
+
   it('招待より先に state を保存する', async () => {
     await createInstance(true, '/state', {
       extraInvites: [{ userId: 'usr_operator', label: 'あなた' }],

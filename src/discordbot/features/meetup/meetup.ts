@@ -56,9 +56,11 @@ export async function executePreAnnounce(isProd: boolean): Promise<string> {
 
   const postUrl = xPostUrl(tweetId, isProd);
 
-  storage.lastTweetId = tweetId;
-  storage.preAnnouncePostUrl = postUrl;
-  storage.preAnnounceMissed = false;
+  // テストの事前告知は別の組に控える（本番の引用元を上書きしない）
+  const announcement = storage.announcement(isProd);
+  announcement.lastTweetId = tweetId;
+  announcement.preAnnouncePostUrl = postUrl;
+  if (isProd) storage.preAnnounceMissed = false;
 
   return postUrl;
 }

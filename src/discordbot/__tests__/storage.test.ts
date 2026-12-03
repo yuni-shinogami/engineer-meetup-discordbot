@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { config } from '../config';
@@ -62,5 +62,27 @@ describe('Storage', () => {
     expect(second.lastTweetId).toBe('111');
     expect(second.isScheduled).toBe(false);
     expect(second.lastInviteUrl).toBeNull();
+  });
+
+  it('告知の値は本番とテストで別に持ち、テストで書いても本番の値は変わらない', () => {
+    const first = new Storage();
+    first.announcement(true).lastInviteUrl = 'https://vrchat.com/i/prod';
+    first.announcement(false).lastInviteUrl = 'https://vrchat.com/i/test';
+    first.announcement(false).lastTweetId = 'test-tweet';
+
+    const second = new Storage();
+    expect(second.lastInviteUrl).toBe('https://vrchat.com/i/prod');
+    expect(second.announcement(true).lastInviteUrl).toBe('https://vrchat.com/i/prod');
+    expect(second.announcement(false).lastInviteUrl).toBe('https://vrchat.com/i/test');
+    expect(second.lastTweetId).toBeNull();
+  });
+
+  it('テストの組が無い以前の storage.json も読め、テストの値は空から始まる', () => {
+    writeFileSync(storagePath, JSON.stringify({ isScheduled: true, lastInviteUrl: 'https://vrchat.com/i/prod' }));
+
+    const storage = new Storage();
+    expect(storage.isScheduled).toBe(true);
+    expect(storage.announcement(true).lastInviteUrl).toBe('https://vrchat.com/i/prod');
+    expect(storage.announcement(false).lastInviteUrl).toBeNull();
   });
 });

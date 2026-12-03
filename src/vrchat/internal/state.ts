@@ -12,6 +12,11 @@ export interface LatestState {
   created_at: string;
 }
 
+/** /create-instance が最後に作ったインスタンスの控えのファイル名。テストのインスタンスは別のファイルにする。 */
+export function latestFileName(isProd: boolean): string {
+  return isProd ? 'latest.json' : 'latest-test.json';
+}
+
 export function saveLatest(
   stateFile: string,
   params: {

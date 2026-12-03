@@ -5,7 +5,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle } from 
 import { config } from '../../config';
 import { buildCustomId } from '../../interactions';
 import { formatError, requireOperatorRole } from '../../shared/interaction';
-import type { LatestState } from '../../../vrchat/internal/state';
+import { latestFileName, type LatestState } from '../../../vrchat/internal/state';
 
 /**
  * /create-instance の結果に付ける「サブアカウントで入る」ボタン。
@@ -93,13 +93,25 @@ export async function waitSubAccountJoin(location: string): Promise<string> {
   return /\d{2}:\d{2}:\d{2}/.exec(output)?.[0] ?? '';
 }
 
-/** /create-instance が最後に作ったインスタンス。ボタンが最新のインスタンスのものかを確かめるのに使う。 */
-export function readLatest(): LatestState | null {
+/** /create-instance が最後に作ったインスタンス（本番とテストで別に控える）。 */
+export function readLatest(isProd = true): LatestState | null {
   try {
-    return JSON.parse(readFileSync(join(config.vrcStateDir || './state', 'latest.json'), 'utf-8')) as LatestState;
+    return JSON.parse(readFileSync(join(config.vrcStateDir || './state', latestFileName(isProd)), 'utf-8')) as LatestState;
   } catch {
     return null;
   }
+}
+
+/**
+ * ボタンのインスタンスが、本番かテストの最新のインスタンスならその控えを返す。古いボタンなら null。
+ * テストで /create-instance をしても本番のインスタンスのボタンは使えるままにするため、両方を見る。
+ */
+export function findLatest(instanceName: string | undefined): LatestState | null {
+  for (const isProd of [true, false]) {
+    const latest = readLatest(isProd);
+    if (latest && instanceNameOf(latest.location) === instanceName) return latest;
+  }
+  return null;
 }
 
 /**
@@ -110,8 +122,8 @@ export async function handleJoinSubButton(interaction: ButtonInteraction, args: 
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return null;
 
   // ボタンには最新のインスタンスしか結びつけられない。後から別のインスタンスを作っていたら、古いボタンでは入らせない
-  const latest = readLatest();
-  if (!latest || instanceNameOf(latest.location) !== args[0]) {
+  const latest = findLatest(args[0]);
+  if (!latest) {
     await interaction.reply({
       content: 'ℹ️ このボタンのインスタンスは、その後に作成したインスタンスに置き換わっています。最新の /create-instance の結果から押してください。',
       ephemeral: true,

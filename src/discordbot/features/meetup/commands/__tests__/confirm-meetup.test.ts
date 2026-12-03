@@ -7,6 +7,10 @@ const mocks = vi.hoisted(() => ({
     confirmAnswered: false,
     preAnnounceMissed: false,
     preAnnouncePostUrl: null as string | null,
+    test: { lastTweetId: null as string | null, preAnnouncePostUrl: null as string | null, lastInviteUrl: null as string | null },
+    announcement(isProd: boolean) {
+      return isProd ? this : this.test;
+    },
   },
   triggerPreAnnounce: vi.fn(async () => {}),
   postSlidesToChannel: vi.fn(async () => {}),

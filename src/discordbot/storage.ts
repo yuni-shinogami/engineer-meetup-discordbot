@@ -3,11 +3,20 @@ import path from 'path';
 import { config } from './config';
 import type { MeetupEventRef } from '../vrchat/groupEvent';
 
-interface StorageData {
-  isScheduled: boolean;
+/**
+ * 告知に使う値（事前告知のツイート・その URL・招待 URL）。テストモードの /pre-announce・/create-instance・
+ * /post-announcement は別の組（StorageData.test）を使うので、テストで本番の告知を上書きしない。
+ */
+export interface AnnouncementState {
   lastTweetId: string | null;
   preAnnouncePostUrl: string | null;
   lastInviteUrl: string | null;
+}
+
+interface StorageData extends AnnouncementState {
+  isScheduled: boolean;
+  /** テストモードの告知に使う値。本番の値はトップレベルに置いたまま（既存の storage.json をそのまま読めるように）。 */
+  test: AnnouncementState;
   /** 今週の開催確認に YES/NO のどちらかが回答されたか。木曜19時に未回答をリマインドするのに使う。 */
   confirmAnswered: boolean;
   /** 事前告知の時刻を開催未定のまま過ぎたか。後から YES が押されたら投稿を促すのに使う。 */
@@ -20,11 +29,15 @@ interface StorageData {
   discordEventId: string | null;
 }
 
-const defaultData: StorageData = {
-  isScheduled: false,
+const emptyAnnouncement = (): AnnouncementState => ({
   lastTweetId: null,
   preAnnouncePostUrl: null,
   lastInviteUrl: null,
+});
+
+const defaultData: Omit<StorageData, 'test'> = {
+  isScheduled: false,
+  ...emptyAnnouncement(),
   confirmAnswered: false,
   preAnnounceMissed: false,
   vrceveEditUrl: null,
@@ -43,12 +56,13 @@ export class Storage {
     if (fs.existsSync(config.storagePath)) {
       try {
         const content = fs.readFileSync(config.storagePath, 'utf-8');
-        return { ...defaultData, ...JSON.parse(content) };
+        const parsed = JSON.parse(content) as Partial<StorageData>;
+        return { ...defaultData, ...parsed, test: { ...emptyAnnouncement(), ...parsed.test } };
       } catch (e) {
         console.error('Failed to load storage:', e);
       }
     }
-    return { ...defaultData };
+    return { ...defaultData, test: emptyAnnouncement() };
   }
 
   private save(): void {
@@ -94,6 +108,20 @@ export class Storage {
   set lastInviteUrl(value: string | null) {
     this.data.lastInviteUrl = value;
     this.save();
+  }
+
+  /** 本番かテストかに応じた告知の値。書き込むと保存する。 */
+  announcement(isProd: boolean): AnnouncementState {
+    const target: AnnouncementState = isProd ? this.data : this.data.test;
+    const save = () => this.save();
+    return {
+      get lastTweetId() { return target.lastTweetId; },
+      set lastTweetId(value) { target.lastTweetId = value; save(); },
+      get preAnnouncePostUrl() { return target.preAnnouncePostUrl; },
+      set preAnnouncePostUrl(value) { target.preAnnouncePostUrl = value; save(); },
+      get lastInviteUrl() { return target.lastInviteUrl; },
+      set lastInviteUrl(value) { target.lastInviteUrl = value; save(); },
+    };
   }
 
   get confirmAnswered(): boolean {

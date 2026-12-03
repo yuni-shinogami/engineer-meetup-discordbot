@@ -37,7 +37,7 @@ export async function triggerPreAnnounce(client: Client, isProd = true) {
     console.log('Meetup is not scheduled for this week. Skipping pre-announce.');
     // 開催決定が遅れたときに告知を忘れないよう、見送ったことを覚えておき、
     // 後から YES が押されたら投稿ボタンを出す（confirm-meetup.ts）。
-    storage.preAnnounceMissed = true;
+    if (isProd) storage.preAnnounceMissed = true;
     if (!storage.confirmAnswered) {
       const mention = config.operatorRoleId ? `<@&${config.operatorRoleId}> ` : '';
       await notifyOps(

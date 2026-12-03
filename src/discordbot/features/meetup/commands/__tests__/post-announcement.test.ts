@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
     lastTweetId: 'tweet-1' as string | null,
     preAnnouncePostUrl: 'https://x.com/foo/status/1' as string | null,
     isScheduled: true,
+    test: { lastTweetId: null as string | null, preAnnouncePostUrl: null as string | null, lastInviteUrl: null as string | null },
+    announcement(isProd: boolean) {
+      return isProd ? this : this.test;
+    },
   },
 }));
 
@@ -59,6 +63,10 @@ beforeEach(() => {
   mocks.storage.lastTweetId = 'tweet-1';
   mocks.storage.preAnnouncePostUrl = 'https://x.com/foo/status/1';
   mocks.storage.isScheduled = true;
+  // テストモードは本番とは別の組（テストの /create-instance・/pre-announce の値）を使う
+  mocks.storage.test.lastInviteUrl = 'https://vrch.at/test-invite';
+  mocks.storage.test.lastTweetId = 'test-tweet-1';
+  mocks.storage.test.preAnnouncePostUrl = 'https://x.com/test/status/1';
 });
 
 describe('handlePostAnnouncementCommand', () => {
@@ -109,7 +117,7 @@ describe('handlePostAnnouncementCommand', () => {
     expect(mocks.storage.isScheduled).toBe(true);
   });
 
-  it('テストモードの告知では本番の週の状態をリセットしない', async () => {
+  it('テストモードの告知では本番の週の状態と告知の値をリセットしない', async () => {
     const interaction = interactionWith({});
 
     await handlePostAnnouncementCommand(interaction);
@@ -117,6 +125,25 @@ describe('handlePostAnnouncementCommand', () => {
     expect(mocks.postQuoteAnnouncement).toHaveBeenCalled();
     expect(mocks.storage.isScheduled).toBe(true);
     expect(mocks.storage.lastTweetId).toBe('tweet-1');
+    expect(mocks.storage.test.lastTweetId).toBeNull();
+  });
+
+  it('テストモードはテストのインスタンスとテストの事前告知を使い、本番の値は使わない', async () => {
+    const interaction = interactionWith({});
+
+    await handlePostAnnouncementCommand(interaction);
+
+    expect(mocks.postQuoteAnnouncement).toHaveBeenCalledWith('https://vrch.at/test-invite', 'test-tweet-1', false);
+  });
+
+  it('テストのインスタンスが無ければ、本番の招待 URL があってもテストモードの告知はしない', async () => {
+    mocks.storage.test.lastInviteUrl = null;
+    const interaction = interactionWith({});
+
+    await handlePostAnnouncementCommand(interaction);
+
+    expect(mocks.postQuoteAnnouncement).not.toHaveBeenCalled();
+    expect(finalReply(interaction)).toContain('/create-instance');
   });
 
   it('本番の告知が成功したら週の状態をリセットする', async () => {
@@ -148,7 +175,7 @@ describe('handlePostAnnouncementCommand', () => {
   });
 
   it('lt-only 以外は従来どおり招待 URL を要求する', async () => {
-    mocks.storage.lastInviteUrl = null;
+    mocks.storage.test.lastInviteUrl = null;
     const interaction = interactionWith({});
 
     await handlePostAnnouncementCommand(interaction);
