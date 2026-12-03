@@ -53,8 +53,9 @@ Bot から SSH で操作する録画 PC（Windows のゲーミングノート）
    [`youtube-gateway.example.toml`](lt-recorder/youtube-gateway.example.toml) を `lt-recorder/youtube-gateway.toml` にコピーして、ゲートウェイの URL・発行されたトークン・アカウント名を書き、`lt.py youtube-check` でチャンネル名が出ることを確かめる
    - ゲートウェイには、この PC から `POST`・`PUT /<アカウント>/upload/youtube/v3/videos`、`POST /<アカウント>/upload/youtube/v3/thumbnails/set`、`GET /<アカウント>/youtube/v3/channels` を許してもらう
    - `youtube-gateway.toml` はリポジトリに入れない（`.gitignore` 済み）。置いていなければ編集までで止まる
-   - 「🔴 配信開始」（ライブ配信）も使うなら、さらに `GET`・`POST /<アカウント>/youtube/v3/liveStreams`、`GET`・`POST /<アカウント>/youtube/v3/liveBroadcasts`、`POST /<アカウント>/youtube/v3/liveBroadcasts/bind` を許してもらう。アカウントの認可のスコープは `youtube.upload` では足りず、`https://www.googleapis.com/auth/youtube` が要る。チャンネルでライブ配信を有効にしておく（初回は有効になるまで最大 24 時間かかる）
-   - 配信キーは `config.toml` の `[live] stream_title` の名前のものを使い回し、無ければ作る。配信のあいだだけ OBS の配信先をそのキーにして、「⏹ 配信終了」で元の設定に戻す
+   - 「🔴 配信開始」（ライブ配信）も使うなら、さらに `GET`・`POST /<アカウント>/youtube/v3/liveStreams`、`GET`・`POST /<アカウント>/youtube/v3/liveBroadcasts`、`POST /<アカウント>/youtube/v3/liveBroadcasts/bind`、`POST /<アカウント>/youtube/v3/liveBroadcasts/transition` を許してもらう。アカウントの認可のスコープは `youtube.upload` では足りず、`https://www.googleapis.com/auth/youtube` が要る。チャンネルでライブ配信を有効にしておく（初回は有効になるまで最大 24 時間かかる）
+   - 配信キーは `config.toml` の `[live] stream_title` の名前のものを使い回し、無ければ作る。配信のあいだだけ OBS を `[live] profile` のプロファイルに切り替えて配信先をそのキーにし、「⏹ 配信終了」で元のプロファイルに戻す
+   - その配信用のプロファイルは OBS で作っておく。いつものプロファイルを「プロファイル → 複製」し、複製した側で「設定 → 配信」の YouTube のアカウント連携を外す（連携があると、OBS は「配信の管理」で枠を選ぶまで配信を始めない）
 
 ## 書き換えるときの注意
 
