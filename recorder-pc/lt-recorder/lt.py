@@ -777,7 +777,7 @@ def build_live_scene(c, title):
 
 
 def cmd_live(p):
-    """ゆにSub の配信用画面を 4 アングルにし、OBS に LT 動画の本編と同じレイアウトのシーンを組んで、集会のチャンネルに
+    """ゆにSub を LT 録画と同じ位置（ひな壇の前）にワープさせて配信用画面を 4 アングルにし、OBS に LT 動画の本編と同じレイアウトのシーンを組んで、集会のチャンネルに
     限定公開のライブ枠を作り、OBS を配信用のプロファイルに切り替えて配信先をその配信キーにし、配信を始める。
     映像が YouTube に届いたら、枠をライブに切り替える。
     （枠の自動開始は、映像が届いても 3 分近くライブにならなかったので使わない。2026-12-03 に試した）
@@ -796,6 +796,9 @@ def cmd_live(p):
         raise UserError("VRChat が起動していません（先に「サブアカウントで入る」を押してください）")
     if hang := vrchat_hang():
         raise UserError(f"{hang}。「🖥️ サブアカウントで入る」で起動し直してから、もう一度押してください")
+    here = current_location()
+    if not here:
+        raise UserError("VRChat がまだインスタンスに入っていません")
     c = obs()
     if c.get_stream_status().output_active:
         raise UserError("OBS がすでに配信中です")
@@ -805,6 +808,12 @@ def cmd_live(p):
         raise UserError(f"OBS に配信用のプロファイル「{profile}」がありません（YouTube のアカウント連携のないプロファイルを作ってください）")
     # 画を整えてから枠を作る（整えられなかったときに空の枠を残さない）。終わったら元のシーンに戻す
     prev_scene = c.get_current_program_scene().current_program_scene_name
+    # LT 録画と同じ手順（routes）で、ひな壇の前にワープして同じ構図にする。ラジオ準備のあとはストリームカメラが
+    # 開いていて視線やキーがカメラに取られるので、先に閉じる。手順の無いワールドでは、配信用画面だけ整える
+    from pythonosc.udp_client import SimpleUDPClient
+    SimpleUDPClient("127.0.0.1", CFG["vrchat"]["osc_port"]).send_message("/usercamera/Mode", 0)
+    time.sleep(1)
+    moved = osc_move(here.split(":")[0])
     show_quad_canvas(c)
     scene = build_live_scene(c, title)
 
@@ -835,7 +844,7 @@ def cmd_live(p):
             restore_profile(c)
             raise UserError("OBS が配信を始めませんでした（録画 PC の OBS にダイアログが出ていないか確かめてください）")
         time.sleep(1)
-    log(f"配信開始 {b['id']} {scene}")
+    log(f"配信開始 {b['id']} {scene} {moved or 'ワープなし'}")
 
     # 映像が YouTube に届いたら、枠をライブに切り替え、ライブになるのを待って結果を返す。
     # 届かないうちは切り替えられないので、待ちきれなければ配信は続けたまま、状態だけ返す
