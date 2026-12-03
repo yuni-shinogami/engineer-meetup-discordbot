@@ -41,8 +41,8 @@ const EVENT_NAME = 'エンジニア集会';
 const START_TIMEOUT_MS = 150_000;
 /** pedestal はメニューのボタンを 6 つ、カーソルを確かめながら押すので 2 分ほどかかる（12/3 の実測）。 */
 const PEDESTAL_TIMEOUT_MS = 300_000;
-/** live は OBS の起動待ち（最長 90 秒）・枠の作成・ライブになるまでの待ち（60 秒）を含むので、さらに長めに待つ。 */
-const LIVE_TIMEOUT_MS = 240_000;
+/** live は OBS の起動待ち（最長 90 秒）・配信用画面の切り替え・映像が届くまでとライブになるまでの待ち（60 + 30 秒）を含むので、さらに長めに待つ。 */
+const LIVE_TIMEOUT_MS = 300_000;
 const SSH_TIMEOUT_MS = 30_000;
 
 /** 録画終了後、編集とアップロードの完了を見に行く間隔と打ち切り。 */
@@ -312,7 +312,7 @@ export function watchRecording(channel: SendableChannels, session: string): void
 /**
  * エンジニア集会アフターラジオの準備。サブアカウントをラジオブースへワープさせ（ワールドがすりガラス・配信中の表示・
  * マイクゾーンをオンにする）、ストリームカメラを開いて Spout に流し、録画 PC の OBS をラジオのシーンにする。
- * 配信を始めるのは人（OBS の「配信開始」か、限定公開のライブなら「🔴 配信開始」ボタン）。
+ * 配信を始めるのは人（OBS の「配信開始」）。
  */
 export async function handleRadioPrepButton(interaction: ButtonInteraction, args: string[]) {
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
@@ -333,8 +333,7 @@ export async function handleRadioPrepButton(interaction: ButtonInteraction, args
     const result = await callRecorder<{ moved: string; scene: string }>('radio', { location: latest.location });
     await interaction.editReply([
       `📻 ラジオの準備ができました（${result.moved}）。`,
-      `録画 PC の OBS をシーン「${result.scene}」にしています。構図をプレビューで確かめてから、OBS で配信を開始してください`
-        + '（集会のチャンネルに限定公開で配信するなら「🔴 配信開始」）。',
+      `録画 PC の OBS をシーン「${result.scene}」にしています。構図をプレビューで確かめてから、OBS で配信を開始してください。`,
     ].join('\n'));
   } catch (error) {
     console.error('handleRadioPrepButton failed:', error);

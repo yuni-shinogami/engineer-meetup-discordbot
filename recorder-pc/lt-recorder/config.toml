@@ -136,13 +136,17 @@ steps = [
   { note = "ストリームカメラを開いて Spout に流す", stream_camera = true, zoom = 40, show_ui = true },
 ]
 
-# 「🔴 配信開始」での YouTube ライブ（集会のチャンネル）。OBS でいま出しているシーンをそのまま配信する。
+# 「🔴 配信開始」での YouTube ライブ（集会のチャンネル）。ゆにSub の配信用画面（Streamer Mode）を LT 録画と同じ 4 アングルにし、
+# OBS に LT 動画の本編と同じレイアウトのシーン（scene）を組んで配信する。枠の使い方・色補正・右の帯の切り替え間隔は [edit] と同じ。
 # 配信キーは stream_title の名前のものを使い回し、無ければ作る。配信のあいだだけ OBS を profile に切り替えて
 # 配信先をそのキーにし、終わったら元のプロファイルに戻す。いつものプロファイルは YouTube のアカウント連携で配信していて、
 # 連携があると OBS は「配信の管理」で枠を選ぶまで配信しないので、profile は連携を外したもの（いつものものを複製して作る）
 [live]
 privacy = "unlisted"
 profile = "ゆにSub配信用"
+scene = "ライブ配信"         # 配信のときに組む OBS のシーン（スライドは「ライブ配信 スライド」の入れ子にする）
+canvas_toggle = "shift+q"  # 配信用画面の表示のオン・オフ
+canvas_mode = "f"          # 既定の表示⇔4 アングル
 stream_title = "ゆにSub 配信（Bot）"
 wait_live = 60            # 配信を始めてから、映像が YouTube に届くのを待つ秒数（Bot の待ち時間に収まるように）
 
