@@ -57,6 +57,7 @@ beforeEach(() => {
   mocks.runWeeklyLtAnnounce.mockResolvedValue(null);
   mocks.storage.lastInviteUrl = 'https://vrch.at/invite';
   mocks.storage.lastTweetId = 'tweet-1';
+  mocks.storage.preAnnouncePostUrl = 'https://x.com/foo/status/1';
   mocks.storage.isScheduled = true;
 });
 
@@ -106,6 +107,25 @@ describe('handlePostAnnouncementCommand', () => {
     await handlePostAnnouncementCommand(interaction);
 
     expect(mocks.storage.isScheduled).toBe(true);
+  });
+
+  it('テストモードの告知では本番の週の状態をリセットしない', async () => {
+    const interaction = interactionWith({});
+
+    await handlePostAnnouncementCommand(interaction);
+
+    expect(mocks.postQuoteAnnouncement).toHaveBeenCalled();
+    expect(mocks.storage.isScheduled).toBe(true);
+    expect(mocks.storage.lastTweetId).toBe('tweet-1');
+  });
+
+  it('本番の告知が成功したら週の状態をリセットする', async () => {
+    const interaction = interactionWith({ production: true });
+
+    await handlePostAnnouncementCommand(interaction);
+
+    expect(mocks.storage.isScheduled).toBe(false);
+    expect(mocks.storage.lastTweetId).toBeNull();
   });
 
   it('skip-lt では LT 告知を実行しない', async () => {

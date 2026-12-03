@@ -139,7 +139,8 @@ export async function handlePostAnnouncementCommand(interaction: ChatInputComman
 
   await interaction.editReply(resultMessage);
 
-  if (!hasError) {
+  // テストモードの実行で本番の週の状態を消さない（消すと木19時の事前告知が黙ってスキップされる）
+  if (!hasError && isProd) {
     storage.isScheduled = false;
     storage.lastTweetId = null;
     storage.preAnnouncePostUrl = null;
