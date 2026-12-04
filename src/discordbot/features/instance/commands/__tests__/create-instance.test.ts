@@ -3,6 +3,7 @@ import type { ChatInputCommandInteraction } from 'discord.js';
 
 const mocks = vi.hoisted(() => ({
   createInstance: vi.fn(),
+  registerInstance: vi.fn(),
   store: { get: vi.fn() },
   storage: {
     lastInviteUrl: null as string | null,
@@ -26,6 +27,7 @@ vi.mock('../../vrc-links', () => ({ vrcLinkStore: mocks.store }));
 vi.mock('../../../lt/store', () => ({ ltStore: {} }));
 vi.mock('../../../../../vrchat/createInstance', () => ({
   createInstance: mocks.createInstance,
+  registerInstance: mocks.registerInstance,
   AuthError: class AuthError extends Error {},
 }));
 vi.mock('../../../../shared/interaction', () => ({
@@ -37,10 +39,10 @@ import { handleCreateInstanceCommand } from '../create-instance';
 
 const USER_ID = 'usr_d559169b-fee8-4d7c-b78f-2d0924666750';
 
-function interaction() {
+function interaction(url: string | null = null) {
   return {
     user: { id: 'discord-actor' },
-    options: { getBoolean: () => null },
+    options: { getBoolean: () => null, getString: () => url },
     deferReply: vi.fn().mockResolvedValue(undefined),
     editReply: vi.fn().mockResolvedValue(undefined),
   } as unknown as ChatInputCommandInteraction & { editReply: ReturnType<typeof vi.fn> };
@@ -234,5 +236,55 @@ describe('handleCreateInstanceCommand', () => {
 
     expect(reply(i)).toContain('https://vrchat.com/i/abcd');
     expect(reply(i)).toContain('403 Forbidden');
+  });
+});
+
+describe('URL を指定したとき', () => {
+  const URL = 'https://vrchat.com/home/launch?worldId=wrld_1&instanceId=45350';
+
+  beforeEach(() => {
+    mocks.registerInstance.mockResolvedValue({
+      inviteUrl: 'https://vrchat.com/i/efgh',
+      location: LOCATION,
+      invites: [{ userId: 'usr_sub', label: 'サブアカウント', status: 'sent' }],
+      queueEnabled: true,
+      warnings: [],
+    });
+  });
+
+  it('インスタンスは作らず、その URL のインスタンスを登録していつものボタンを出す', async () => {
+    mocks.config.vrcLauncherSshTarget = 'user@vrchat-pc';
+    mocks.config.vrcLauncherSshKey = '/path/to/key';
+    const i = interaction(URL);
+
+    await handleCreateInstanceCommand(i);
+
+    expect(mocks.createInstance).not.toHaveBeenCalled();
+    expect(mocks.registerInstance).toHaveBeenCalledWith(false, '/state', URL, { extraInvites: [] });
+    expect(reply(i)).toContain('インスタンスが登録されました');
+    expect(reply(i)).toContain('https://vrchat.com/i/efgh');
+    expect(mocks.storage.test.lastInviteUrl).toBe('https://vrchat.com/i/efgh');
+    expect(buttonIds(i)).toEqual(['vrc:invite-me:45350', 'vrc:join-sub:45350']);
+  });
+
+  it('いつもと違うワールドやグループなら注意を出す', async () => {
+    mocks.registerInstance.mockResolvedValue({
+      inviteUrl: 'https://vrchat.com/i/efgh', location: LOCATION, invites: [], queueEnabled: true,
+      warnings: ['いつものワールド（wrld_1）ではありません: wrld_2'],
+    });
+    const i = interaction(URL);
+
+    await handleCreateInstanceCommand(i);
+
+    expect(reply(i)).toContain('⚠️ いつものワールド（wrld_1）ではありません: wrld_2');
+  });
+
+  it('読めない URL や閉じたインスタンスはエラーを返す', async () => {
+    mocks.registerInstance.mockRejectedValue(new Error('このインスタンスは閉じられています'));
+    const i = interaction(URL);
+
+    await handleCreateInstanceCommand(i);
+
+    expect(reply(i)).toContain('閉じられています');
   });
 });

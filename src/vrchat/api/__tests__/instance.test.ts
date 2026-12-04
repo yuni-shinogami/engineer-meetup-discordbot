@@ -114,7 +114,13 @@ describe('fetchInstanceStatus', () => {
     const status = await fetchInstanceStatus(client, 'wrld_1:86674~group(grp_1)~groupAccessType(plus)~region(jp)');
 
     expect(get).toHaveBeenCalledWith('/instances/wrld_1:86674~group(grp_1)~groupAccessType(plus)~region(jp)');
-    expect(status).toEqual({ queueEnabled: true, queueSize: 2, userCount: 80, capacity: 80, closedAt: null });
+    expect(status).toEqual({ queueEnabled: true, queueSize: 2, userCount: 80, capacity: 80, closedAt: null, shortName: null });
+  });
+
+  it('招待URL用の短い名前も読む', async () => {
+    const { client } = getClient({ status: 200, data: { queueEnabled: true, shortName: 'abcd' } });
+
+    expect((await fetchInstanceStatus(client, 'wrld_1:1')).shortName).toBe('abcd');
   });
 
   it('userCount が無ければ n_users を使う', async () => {

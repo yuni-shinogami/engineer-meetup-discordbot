@@ -12,6 +12,7 @@ import {
   AuthError,
   createInstance,
   InviteTarget,
+  registerInstance,
 } from '../../../../vrchat/createInstance';
 
 export const createInstanceCommand = new SlashCommandBuilder()
@@ -20,6 +21,10 @@ export const createInstanceCommand = new SlashCommandBuilder()
   .addBooleanOption(option =>
     option.setName('production')
       .setDescription('本番環境で実行する場合はTrueにしてください（デフォルトはFalse: テストモード）')
+  )
+  .addStringOption(option =>
+    option.setName('url')
+      .setDescription('ゲーム内で自分で建てたインスタンスの URL。指定すると作成せず、このインスタンスを登録します')
   );
 
 export async function handleCreateInstanceCommand(interaction: ChatInputCommandInteraction) {
@@ -28,21 +33,29 @@ export async function handleCreateInstanceCommand(interaction: ChatInputCommandI
   await interaction.deferReply();
 
   const isProd = interaction.options.getBoolean('production') ?? false;
+  const url = interaction.options.getString('url');
   const link = vrcLinkStore.get(interaction.user.id);
   const extraInvites: InviteTarget[] = link
     ? [{ userId: link.vrcUserId, label: 'あなた' }]
     : [];
 
   try {
-    await interaction.editReply(`インスタンスを起動しています (${isProd ? '🚀本番' : '🧪テスト'}モード)...`);
-    const result = await createInstance(isProd, config.vrcStateDir, { extraInvites });
-    console.log(`Instance created: ${result.inviteUrl}`);
+    const mode = isProd ? '🚀本番' : '🧪テスト';
+    await interaction.editReply(url
+      ? `インスタンスを登録しています (${mode}モード)...`
+      : `インスタンスを起動しています (${mode}モード)...`);
+    // URL があれば、ゲーム内で建てたインスタンスを作成したものと同じ扱いにする（その後の流れは共通）
+    const result = url
+      ? await registerInstance(isProd, config.vrcStateDir, url, { extraInvites })
+      : { ...await createInstance(isProd, config.vrcStateDir, { extraInvites }), warnings: [] };
+    console.log(`Instance ${url ? 'registered' : 'created'}: ${result.inviteUrl}`);
 
     // テストのインスタンスは別に控える（本番の /post-announcement が告知する URL を上書きしない）
     storage.announcement(isProd).lastInviteUrl = result.inviteUrl;
 
     const lines = [
-      `✅ インスタンスが作成されました！ (${isProd ? '本番' : 'テスト'})`,
+      `✅ インスタンスが${url ? '登録' : '作成'}されました！ (${isProd ? '本番' : 'テスト'})`,
+      ...result.warnings.map(warning => `⚠️ ${warning}`),
       '',
       `**招待URL:** ${result.inviteUrl}`,
       describeQueue(result.queueEnabled),

@@ -4,6 +4,7 @@ import { latestFileName, saveLatest } from './internal/state';
 import { createGroupPlusInstance, fetchInstanceStatus, inviteSelf, type InstanceStatus } from './api/instance';
 import { AuthError } from './api/auth';
 import { withSession } from './session';
+import type { VRChatClient } from './api/client';
 import { InviteOutcome, InviteTarget, inviteWithFriendCheck } from './actions/invite';
 
 export { AuthError };
@@ -59,39 +60,139 @@ export async function createInstance(
     });
     console.log(`[createInstance] saved state -> ${stateFile}`);
 
-    let selfInviteError: string | null = null;
-    try {
-      await inviteSelf(client, user.userId, worldId, instance.instanceId);
-      console.log('[createInstance] self-invite sent');
-    } catch (e) {
-      // self-invite が落ちてもインスタンスは使える。招待URLで入れるので続行する。
-      selfInviteError = e instanceof Error ? e.message : String(e);
-      console.error('[createInstance] self-invite failed:', e);
-    }
-
-    const targets = dedupeTargets([
+    const invites = await inviteAll(client, user.userId, worldId, instance.instanceId, [
       { userId: subUserId, label: 'サブアカウント' },
       ...(options.extraInvites ?? []),
     ]);
 
-    // レートリミットを踏まないよう逐次で送る
-    const invites: InviteOutcome[] = [];
-    for (const target of targets) {
-      // 担当者がメインアカウント本人のことがある。自分自身とはフレンドになれないので
-      // フレンド確認には回さず、済ませてある self-invite の結果をそのまま報告する。
-      if (target.userId === user.userId) {
-        invites.push(
-          selfInviteError === null
-            ? { ...target, status: 'sent' }
-            : { ...target, status: 'failed', error: selfInviteError },
-        );
-        continue;
-      }
-      invites.push(await inviteWithFriendCheck(client, target, worldId, instance.instanceId));
-    }
-
     return { inviteUrl: state.invite_url, location: state.location, invites, queueEnabled: instance.queueEnabled };
   });
+}
+
+export interface RegisterInstanceResult extends CreateInstanceResult {
+  /** 設定（WORLD_ID・GROUP_ID）と違うワールドやグループだったときの注意。問題が無ければ空 */
+  warnings: string[];
+}
+
+/**
+ * ゲーム内で自分で建てたインスタンスを、URL から「最新のインスタンス」として登録する。
+ * インスタンスを作らないこと以外は createInstance と同じ（控えを保存し、サブアカウントと追加の招待先に招待する）ので、
+ * その後の告知・ボタン・待機列の記録はいつも通りに動く。
+ */
+export async function registerInstance(
+  isProd: boolean,
+  stateDir: string,
+  url: string,
+  options: CreateInstanceOptions = {},
+): Promise<RegisterInstanceResult> {
+  const { worldId, instanceId, location } = parseInstanceUrl(url);
+  const subUserId = env('VRC_SUB_USER_ID');
+  const stateFile = join(stateDir, latestFileName(isProd));
+
+  const warnings: string[] = [];
+  const expectedWorldId = env('WORLD_ID');
+  if (worldId !== expectedWorldId) {
+    warnings.push(`いつものワールド（${expectedWorldId}）ではありません: ${worldId}`);
+  }
+  const groupId = /~group\(([^)]+)\)/.exec(location)?.[1] ?? null;
+  const expectedGroupId = env('GROUP_ID');
+  if (groupId !== expectedGroupId) {
+    warnings.push(groupId
+      ? `いつものグループ（${expectedGroupId}）のインスタンスではありません: ${groupId}`
+      : 'グループのインスタンスではありません');
+  }
+
+  return withSession(async ({ client, user }) => {
+    // 打ち間違いや閉じたインスタンスを控えると、告知やボタンが入れない場所を指してしまう
+    const status = await fetchInstanceStatus(client, location);
+    if (status.closedAt) {
+      throw new Error(`このインスタンスは閉じられています（${status.closedAt}）`);
+    }
+    console.log(`[registerInstance] registered instance: ${location} (short_name: ${status.shortName})`);
+
+    const state = saveLatest(stateFile, {
+      worldId,
+      instanceId,
+      location,
+      launchUrl: `https://vrchat.com/home/launch?worldId=${worldId}&instanceId=${instanceId}`,
+      shortName: status.shortName,
+    });
+    console.log(`[registerInstance] saved state -> ${stateFile}`);
+
+    const invites = await inviteAll(client, user.userId, worldId, instanceId, [
+      { userId: subUserId, label: 'サブアカウント' },
+      ...(options.extraInvites ?? []),
+    ]);
+
+    return { inviteUrl: state.invite_url, location, invites, queueEnabled: status.queueEnabled, warnings };
+  });
+}
+
+// vrc-launcher の入室ボタンと同じ形だけを受け付ける（ここを通ったインスタンスにはサブアカウントを入れられる）
+const LOCATION_PATTERN = /^wrld_[0-9a-f-]{36}:[A-Za-z0-9]+(~[A-Za-z]+\([A-Za-z0-9_.-]+\))*$/;
+
+/**
+ * インスタンスの URL から location を取り出す。次の形を受け付ける:
+ * - `https://vrchat.com/home/launch?worldId=wrld_...&instanceId=12345~group(...)...`（Web の Share / Copy Link）
+ * - `vrchat://launch?id=wrld_...:12345~...`
+ * - `wrld_...:12345~...`（location そのもの）
+ */
+export function parseInstanceUrl(url: string): { worldId: string; instanceId: string; location: string } {
+  const text = url.trim();
+  let location = text;
+  if (/^(https?|vrchat):\/\//.test(text)) {
+    const params = new URL(text).searchParams;
+    const worldId = params.get('worldId');
+    const instanceId = params.get('instanceId');
+    location = worldId && instanceId ? `${worldId}:${instanceId}` : params.get('id') ?? '';
+  }
+  if (!LOCATION_PATTERN.test(location)) {
+    throw new Error(
+      'インスタンスの URL として読めませんでした。Web のインスタンスの「Share」や「Copy Link」で取った '
+      + '`https://vrchat.com/home/launch?worldId=...&instanceId=...` の形で貼ってください',
+    );
+  }
+  const [worldId, instanceId] = location.split(':') as [string, string];
+  return { worldId, instanceId, location };
+}
+
+/**
+ * メインアカウント自身に self-invite し、ほかの相手にはフレンドを確かめてから招待する。
+ * メインアカウント自身への self-invite を除いた、各招待先の結果を返す。
+ */
+async function inviteAll(
+  client: VRChatClient,
+  mainUserId: string,
+  worldId: string,
+  instanceId: string,
+  targets: InviteTarget[],
+): Promise<InviteOutcome[]> {
+  let selfInviteError: string | null = null;
+  try {
+    await inviteSelf(client, mainUserId, worldId, instanceId);
+    console.log('[createInstance] self-invite sent');
+  } catch (e) {
+    // self-invite が落ちてもインスタンスは使える。招待URLで入れるので続行する。
+    selfInviteError = e instanceof Error ? e.message : String(e);
+    console.error('[createInstance] self-invite failed:', e);
+  }
+
+  // レートリミットを踏まないよう逐次で送る
+  const invites: InviteOutcome[] = [];
+  for (const target of dedupeTargets(targets)) {
+    // 担当者がメインアカウント本人のことがある。自分自身とはフレンドになれないので
+    // フレンド確認には回さず、済ませてある self-invite の結果をそのまま報告する。
+    if (target.userId === mainUserId) {
+      invites.push(
+        selfInviteError === null
+          ? { ...target, status: 'sent' }
+          : { ...target, status: 'failed', error: selfInviteError },
+      );
+      continue;
+    }
+    invites.push(await inviteWithFriendCheck(client, target, worldId, instanceId));
+  }
+  return invites;
 }
 
 /**
