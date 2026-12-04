@@ -7,7 +7,7 @@
 | `/vrc-event` | 次の集会を VRChat のグループのイベントに登録（`action:削除` で本番で作った今週のイベントを削除）。`production:False`（既定）ではテスト用のグループにグループ内だけで作る。開催確認の YES でも自動で登録される |
 | `/discord-event` | 次の集会の Discord のイベントを作成（`action:削除` で本番で作った今週のイベントを削除）。`production:False`（既定）では作らずに内容だけを返す。開催確認の YES でも自動で作られる |
 | `/pre-announce` | X に事前告知（画像付き）を投稿し、翌日の LT 告知（X）も投稿（`lt-only:True` で LT だけ / `skip-lt:True` で LT を省略） |
-| `/create-instance` | VRChat インスタンスを作成し招待 URL を取得。実行者が `/vrc-link` 登録済みなら本人にも招待を送る |
+| `/create-instance` | VRChat インスタンスを作成し招待 URL を取得。実行者が `/vrc-link` 登録済みなら本人にも招待を送る。`url` にゲーム内で建てたインスタンスの URL を渡すと、作らずにそのインスタンスを登録する |
 | `/vrc-link` | VRChat アカウントを登録し、招待を受け取れるようにする（`set` / `show` / `clear`） |
 | `/post-announcement` | X 引用リポスト・Discord・VRCGroup への告知を一括実行し、当日 LT があれば Discord・VRCGroup の LT 告知も投稿（`lt-only:True` で LT だけ / `skip-lt:True` で LT を省略） |
 | `/status` | Bot の設定状態と今週のスケジュール状況を確認 |

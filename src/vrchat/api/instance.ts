@@ -20,6 +20,8 @@ export interface InstanceStatus {
   capacity: number | null;
   /** 閉じられていれば、その時刻 */
   closedAt: string | null;
+  /** 招待URL（`https://vrchat.com/i/<shortName>`）に使う短い名前。応答に無ければ null */
+  shortName: string | null;
 }
 
 /**
@@ -77,6 +79,7 @@ export async function fetchInstanceStatus(client: VRChatClient, location: string
     userCount: Number(data.userCount ?? data.n_users ?? 0),
     capacity: typeof data.capacity === 'number' ? data.capacity : null,
     closedAt: data.closedAt ?? null,
+    shortName: data.shortName ?? null,
   };
 }
 
