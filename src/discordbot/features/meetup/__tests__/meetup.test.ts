@@ -21,6 +21,7 @@ vi.mock('../../../storage', () => ({
     lastTweetId: null as string | null,
     preAnnouncePostUrl: null as string | null,
     preAnnounceMissed: false,
+    confirmMessageId: null as string | null,
     test: { lastTweetId: null as string | null, preAnnouncePostUrl: null as string | null, lastInviteUrl: null as string | null },
     announcement(isProd: boolean) {
       return isProd ? this : this.test;
@@ -28,7 +29,7 @@ vi.mock('../../../storage', () => ({
   },
 }));
 
-import { sendConfirmMeetupToChannel, executePreAnnounce, buildLatePreAnnounceRow } from '../meetup';
+import { rememberConfirmMessage, sendConfirmMeetupToChannel, executePreAnnounce, buildLatePreAnnounceRow } from '../meetup';
 import { postAnnouncement } from '../../../../x/postAnnouncement';
 import { config } from '../../../config';
 import { storage } from '../../../storage';
@@ -43,10 +44,10 @@ function makeClient(channel: unknown) {
 
 describe('sendConfirmMeetupToChannel', () => {
   it('YES/NOボタン付きメッセージをチャンネルに送信する', async () => {
-    const send = vi.fn().mockResolvedValue(undefined);
+    const send = vi.fn().mockResolvedValue({ id: 'msg-1' });
     const { client, fetch } = makeClient({ send });
 
-    await sendConfirmMeetupToChannel(client, 'channel-id');
+    await expect(sendConfirmMeetupToChannel(client, 'channel-id')).resolves.toBe('msg-1');
 
     expect(fetch).toHaveBeenCalledWith('channel-id');
     expect(send).toHaveBeenCalledTimes(1);
@@ -145,5 +146,41 @@ describe('buildLatePreAnnounceRow', () => {
       (buildLatePreAnnounceRow(isProd).components[0]!.toJSON() as { custom_id: string }).custom_id;
     expect(customId(true)).toBe('meetup:late-pre-announce:prod');
     expect(customId(false)).toBe('meetup:late-pre-announce:test');
+  });
+});
+
+
+describe('rememberConfirmMessage', () => {
+  function channelWith(old: { content: string; components: unknown[]; edit: ReturnType<typeof vi.fn> } | null) {
+    const messages = { fetch: vi.fn(async () => { if (!old) throw new Error('Unknown Message'); return old; }) };
+    return makeClient({ messages });
+  }
+
+  beforeEach(() => {
+    storage.confirmMessageId = null;
+  });
+
+  it('新しい開催確認を最新として覚え、答えていない前の開催確認のボタンを消す', async () => {
+    storage.confirmMessageId = 'old';
+    const old = { content: '【運営確認】今週エンジニア集会やる？', components: [{}], edit: vi.fn(async () => undefined) };
+    const { client } = channelWith(old);
+
+    await rememberConfirmMessage(client, 'ch', 'new');
+
+    expect(storage.confirmMessageId).toBe('new');
+    expect(old.edit).toHaveBeenCalledWith({ content: expect.stringContaining('締め切りました'), components: [] });
+  });
+
+  it('前の開催確認がもう答えてあれば、そのままにする', async () => {
+    storage.confirmMessageId = 'old';
+    const old = { content: '【確認】…が選択されました', components: [], edit: vi.fn() };
+    await rememberConfirmMessage(channelWith(old).client, 'ch', 'new');
+    expect(old.edit).not.toHaveBeenCalled();
+  });
+
+  it('前の開催確認を直せなくても、新しい開催確認は覚える', async () => {
+    storage.confirmMessageId = 'deleted';
+    await rememberConfirmMessage(channelWith(null).client, 'ch', 'new');
+    expect(storage.confirmMessageId).toBe('new');
   });
 });

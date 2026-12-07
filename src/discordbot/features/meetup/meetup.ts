@@ -18,7 +18,8 @@ export const CONFIRM_MEETUP_NO = 'confirm_meetup_no';
 /** 事前告知の時刻を過ぎてから開催が決まったときに出す「今すぐ投稿」ボタン。引数は prod / test。 */
 export const LATE_PRE_ANNOUNCE_BUTTON = 'meetup:late-pre-announce';
 
-export async function sendConfirmMeetupToChannel(client: Client, channelId: string): Promise<void> {
+/** 開催確認を送り、送ったメッセージの ID を返す。 */
+export async function sendConfirmMeetupToChannel(client: Client, channelId: string): Promise<string> {
   const channel = await client.channels.fetch(channelId) as TextChannel;
   if (!channel) throw new Error('チャンネルが見つかりません');
 
@@ -34,10 +35,30 @@ export async function sendConfirmMeetupToChannel(client: Client, channelId: stri
         .setStyle(ButtonStyle.Secondary),
     );
 
-  await channel.send({
+  const message = await channel.send({
     content: '【運営確認】今週エンジニア集会やる？',
     components: [row],
   });
+  return message.id;
+}
+
+/**
+ * 本番の開催確認を送ったら、それを最新として覚え、前の開催確認がまだ答えられていなければボタンを消す。
+ * 古い開催確認のボタンは押されても受け付けない（confirm-meetup.ts）が、押せる見た目のままだと紛らわしいので閉じておく。
+ * 前のメッセージを直せなくても（消されていたなど）、新しい開催確認は使えるので続ける。
+ */
+export async function rememberConfirmMessage(client: Client, channelId: string, messageId: string): Promise<void> {
+  const previous = storage.confirmMessageId;
+  storage.confirmMessageId = messageId;
+  if (!previous || previous === messageId) return;
+  try {
+    const channel = await client.channels.fetch(channelId) as TextChannel;
+    const old = await channel.messages.fetch(previous);
+    if (old.components.length === 0) return;  // もう答えてある
+    await old.edit({ content: `${old.content}\n\n（新しい開催確認を送ったので、こちらは締め切りました）`, components: [] });
+  } catch (error) {
+    console.error('前の開催確認のボタンを消せませんでした:', error);
+  }
 }
 
 export function buildLatePreAnnounceRow(isProd: boolean): ActionRowBuilder<ButtonBuilder> {

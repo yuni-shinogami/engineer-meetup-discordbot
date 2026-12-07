@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../meetup', () => ({
-  sendConfirmMeetupToChannel: vi.fn().mockResolvedValue(undefined),
+  sendConfirmMeetupToChannel: vi.fn().mockResolvedValue('msg-1'),
+  rememberConfirmMessage: vi.fn().mockResolvedValue(undefined),
   executePreAnnounce: vi.fn(),
 }));
 
@@ -18,6 +19,7 @@ vi.mock('../../../storage', () => ({
     isScheduled: true,
     confirmAnswered: false,
     preAnnounceMissed: false,
+    confirmSentOn: null as string | null,
   },
 }));
 
@@ -28,7 +30,7 @@ vi.mock('../../lt/weekly-announce', () => ({
 import { triggerConfirmMeetup, triggerPreAnnounce } from '../weekly';
 import { runWeeklyLtAnnounce } from '../../lt/weekly-announce';
 import { PRE_ANNOUNCE_TARGETS } from '../../lt/announce';
-import { sendConfirmMeetupToChannel, executePreAnnounce } from '../meetup';
+import { sendConfirmMeetupToChannel, executePreAnnounce, rememberConfirmMessage } from '../meetup';
 import { storage } from '../../../storage';
 import type { Client } from 'discord.js';
 
@@ -44,6 +46,34 @@ function makeClient(send = vi.fn().mockResolvedValue(undefined)) {
 describe('triggerConfirmMeetup', () => {
   beforeEach(() => {
     mockedSendConfirm.mockClear();
+    vi.mocked(rememberConfirmMessage).mockClear();
+    storage.confirmSentOn = null;
+  });
+
+  it('同じ日に 2 回呼ばれても、本番には 1 回しか送らない', async () => {
+    const { client } = makeClient();
+    const monday = new Date(2026, 11, 7, 12, 0);
+    await triggerConfirmMeetup(client, true, monday);
+    await triggerConfirmMeetup(client, true, new Date(2026, 11, 7, 12, 0, 1));
+    expect(mockedSendConfirm).toHaveBeenCalledTimes(1);
+    expect(storage.confirmSentOn).toBe('2026-12-07');
+    // 次の週はまた送る
+    await triggerConfirmMeetup(client, true, new Date(2026, 11, 14, 12, 0));
+    expect(mockedSendConfirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('本番に送った開催確認を最新として覚える', async () => {
+    const { client } = makeClient();
+    await triggerConfirmMeetup(client, true);
+    expect(rememberConfirmMessage).toHaveBeenCalledWith(client, 'ops-channel-id', 'msg-1');
+  });
+
+  it('テストチャンネルへは同じ日でも送り、最新の開催確認も変えない', async () => {
+    const { client } = makeClient();
+    storage.confirmSentOn = '2026-12-07';
+    await triggerConfirmMeetup(client, false, new Date(2026, 11, 7, 12, 0));
+    expect(mockedSendConfirm).toHaveBeenCalledWith(client, 'test-channel-id');
+    expect(rememberConfirmMessage).not.toHaveBeenCalled();
   });
 
   it('isProd: true の場合は運営チャンネルへ送る', async () => {
