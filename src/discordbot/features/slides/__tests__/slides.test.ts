@@ -122,7 +122,7 @@ describe('postSlidesToChannel', () => {
     mocks.exportDesignAsPdf.mockResolvedValue(pdfOf(4));
     const send = vi.fn(async (_p: SendPayload | string) => undefined);
 
-    await postSlidesToChannel(clientWith(send), 'ch-1');
+    await expect(postSlidesToChannel(clientWith(send), 'ch-1')).resolves.toBe(true);
 
     const payload = send.mock.calls[0]![0] as SendPayload;
     expect(payload.files).toHaveLength(1);
@@ -133,7 +133,7 @@ describe('postSlidesToChannel', () => {
     mocks.exportDesignAsPdf.mockRejectedValue(new Error('Canva が落ちています'));
     const send = vi.fn(async (_p: SendPayload | string) => undefined);
 
-    await expect(postSlidesToChannel(clientWith(send), 'ch-1')).resolves.toBeUndefined();
+    await expect(postSlidesToChannel(clientWith(send), 'ch-1')).resolves.toBe(false);
     expect(send.mock.calls[0]![0]).toContain('Canva が落ちています');
   });
 
@@ -141,14 +141,14 @@ describe('postSlidesToChannel', () => {
     mocks.exportDesignAsPdf.mockRejectedValue(new Error('だめ'));
     const send = vi.fn(async () => { throw new Error('送信もだめ'); });
 
-    await expect(postSlidesToChannel(clientWith(send), 'ch-1')).resolves.toBeUndefined();
+    await expect(postSlidesToChannel(clientWith(send), 'ch-1')).resolves.toBe(false);
   });
 
   it('チャンネルを取得できなければ何もしない', async () => {
     mocks.exportDesignAsPdf.mockResolvedValue(pdfOf(4));
     const client = { channels: { fetch: vi.fn(async () => { throw new Error('404'); }) } } as never;
 
-    await expect(postSlidesToChannel(client, 'ch-1')).resolves.toBeUndefined();
+    await expect(postSlidesToChannel(client, 'ch-1')).resolves.toBe(false);
     expect(mocks.exportDesignAsPdf).not.toHaveBeenCalled();
   });
 });

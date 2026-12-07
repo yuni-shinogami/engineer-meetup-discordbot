@@ -27,6 +27,12 @@ interface StorageData extends AnnouncementState {
   vrcEvent: MeetupEventRef | null;
   /** 今週の集会の Discord のイベントの ID。取りやめたら削除するのに使う。 */
   discordEventId: string | null;
+  /** 最新の本番の開催確認のメッセージ ID。これ以外の開催確認のボタンは古いものとして受け付けない。 */
+  confirmMessageId: string | null;
+  /** 定期の開催確認を送った日（'YYYY-MM-DD'）。同じ日に 2 回送らないのに使う。 */
+  confirmSentOn: string | null;
+  /** 司会進行スライドを配った開催確認のメッセージ ID。同じ開催確認で 2 回配らないのに使う。 */
+  slidesPostedFor: string | null;
 }
 
 const emptyAnnouncement = (): AnnouncementState => ({
@@ -43,6 +49,9 @@ const defaultData: Omit<StorageData, 'test'> = {
   vrceveEditUrl: null,
   vrcEvent: null,
   discordEventId: null,
+  confirmMessageId: null,
+  confirmSentOn: null,
+  slidesPostedFor: null,
 };
 
 export class Storage {
@@ -166,6 +175,33 @@ export class Storage {
 
   set discordEventId(value: string | null) {
     this.data.discordEventId = value;
+    this.save();
+  }
+
+  get confirmMessageId(): string | null {
+    return this.data.confirmMessageId;
+  }
+
+  set confirmMessageId(value: string | null) {
+    this.data.confirmMessageId = value;
+    this.save();
+  }
+
+  get confirmSentOn(): string | null {
+    return this.data.confirmSentOn;
+  }
+
+  set confirmSentOn(value: string | null) {
+    this.data.confirmSentOn = value;
+    this.save();
+  }
+
+  get slidesPostedFor(): string | null {
+    return this.data.slidesPostedFor;
+  }
+
+  set slidesPostedFor(value: string | null) {
+    this.data.slidesPostedFor = value;
     this.save();
   }
 }

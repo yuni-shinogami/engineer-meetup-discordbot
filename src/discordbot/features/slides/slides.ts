@@ -82,21 +82,24 @@ export function slidesMessage(
  * スライドの配布は集会の開催そのものを止める要素ではないので、失敗しても例外は投げない。
  * ただし黙って落とすと気づけないため、同じチャンネルに理由を残す。
  */
-export async function postSlidesToChannel(client: Client, channelId: string): Promise<void> {
+/** 司会進行スライドを投稿する。投稿できたら true（失敗はここで握り、チャンネルに理由を流す）。 */
+export async function postSlidesToChannel(client: Client, channelId: string): Promise<boolean> {
   let channel: TextChannel;
   try {
     channel = await client.channels.fetch(channelId) as TextChannel;
   } catch (error) {
     console.error('司会進行スライドの投稿先を取得できませんでした:', error);
-    return;
+    return false;
   }
 
   try {
     const { attachment, sizeMb, format } = await buildSlidesAttachment();
     await channel.send({ content: slidesMessage(sizeMb, format), files: [attachment] });
+    return true;
   } catch (error) {
     console.error('司会進行スライドの投稿に失敗しました:', error);
     const reason = error instanceof Error ? error.message : String(error);
     await channel.send(`⚠️ 司会進行スライドを取得できませんでした: ${reason}`).catch(() => undefined);
+    return false;
   }
 }

@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, ButtonInteraction } from 'discord.js';
 import { config } from '../../../config';
 import { storage } from '../../../storage';
-import { CONFIRM_MEETUP_YES, buildLatePreAnnounceRow, sendConfirmMeetupToChannel } from '../meetup';
+import { CONFIRM_MEETUP_YES, buildLatePreAnnounceRow, rememberConfirmMessage, sendConfirmMeetupToChannel } from '../meetup';
 import { triggerPreAnnounce } from '../weekly';
 import { requireOperatorRole, formatError } from '../../../shared/interaction';
 import { postSlidesToChannel } from '../../slides/index';
@@ -25,7 +25,9 @@ export async function handleConfirmMeetupCommand(interaction: ChatInputCommandIn
   const channelId = isProd ? config.operationsChannelId : config.testChannelId;
 
   try {
-    await sendConfirmMeetupToChannel(interaction.client, channelId);
+    const messageId = await sendConfirmMeetupToChannel(interaction.client, channelId);
+    // 本番に送り直したら、それを最新の開催確認にする（前のものは締め切る）
+    if (isProd) await rememberConfirmMessage(interaction.client, channelId, messageId);
     await interaction.editReply(`✅ 開催確認を送信しました。${isProd ? '運営チャンネル' : 'テストチャンネル'}を確認してください。`);
   } catch (error) {
     console.error('handleConfirmMeetupCommand failed:', error);
@@ -33,11 +35,30 @@ export async function handleConfirmMeetupCommand(interaction: ChatInputCommandIn
   }
 }
 
+// 開催確認の後の処理を 1 つずつ動かすための待ち行列（プロセスの中だけ。Bot は 1 つしか動かさない）
+let afterAnswerQueue: Promise<unknown> = Promise.resolve();
+
+export function runAfterAnswer<T>(fn: () => Promise<T>): Promise<T> {
+  const run = afterAnswerQueue.then(fn, fn);
+  afterAnswerQueue = run.catch(() => undefined);
+  return run;
+}
+
 export async function handleConfirmMeetupButton(interaction: ButtonInteraction) {
   if (!await requireOperatorRole(interaction, '❌ このボタンを押す権限がありません。')) return;
 
   const isYes = interaction.customId === CONFIRM_MEETUP_YES;
   const isProd = interaction.channelId !== config.testChannelId;
+
+  // 最新の開催確認だけを受け付ける。古い開催確認（二重に送られたもの・前の週のもの）で答えると、
+  // 今週の状態が変わってしまい、答えたメッセージとも食い違う
+  if (isProd && storage.confirmMessageId && interaction.message.id !== storage.confirmMessageId) {
+    await interaction.update({
+      content: `${interaction.message.content}\n\n⚠️ この開催確認は古いものなので受け付けませんでした。最新の開催確認で答えてください。`,
+      components: [],
+    });
+    return;
+  }
   // テストチャンネルでの回答は本番の週の状態に触れない（テストの NO で本番の告知が止まらないように）
   if (isProd) {
     storage.isScheduled = isYes;
@@ -59,10 +80,24 @@ export async function handleConfirmMeetupButton(interaction: ButtonInteraction) 
     components: isLate ? [buildLatePreAnnounceRow(isProd)] : [],
   });
 
+  // スライド・カレンダー・イベントの処理は時間がかかるので、ボタンへの返事を済ませてから 1 つずつ動かす。
+  // 2 人がほぼ同時に押しても、前の処理が終わってから次が動くので、2 回目は「作成済み」で止まる
+  await runAfterAnswer(() => afterAnswer(interaction, isYes, isProd));
+}
+
+/** YES・NO の後の処理（スライド・カレンダー・イベント）。runAfterAnswer で 1 つずつ動かす */
+async function afterAnswer(interaction: ButtonInteraction, isYes: boolean, isProd: boolean) {
   // 開催が決まった時点で司会進行スライドを配る。当日までに司会が中身を確認できるよう、
   // 事前告知（木19時）ではなくここに置いている。失敗は postSlidesToChannel 側で握るので、開催確認の応答は妨げない。
   if (isYes && config.canvaAutoPostSlides && interaction.channelId) {
-    await postSlidesToChannel(interaction.client, interaction.channelId);
+    // 本番では同じ開催確認で 2 回配らない（もう一度出したいときは /slides）
+    const key = isProd ? storage.confirmMessageId ?? interaction.message.id : null;
+    if (key && storage.slidesPostedFor === key) {
+      await interaction.followUp({ content: '📄 今週の司会進行スライドは配布済みです（もう一度出すときは `/slides`）。' })
+        .catch(error => console.error('Failed to report slides:', error));
+    } else if (await postSlidesToChannel(interaction.client, interaction.channelId) && key) {
+      storage.slidesPostedFor = key;
+    }
   }
 
   // 開催が決まったら VRChat イベントカレンダーに登録し、取りやめたら削除する。

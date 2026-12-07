@@ -1,15 +1,26 @@
 import { Client, TextChannel } from 'discord.js';
 import { config } from '../../config';
 import { storage } from '../../storage';
-import { sendConfirmMeetupToChannel, executePreAnnounce } from './meetup';
+import { rememberConfirmMessage, sendConfirmMeetupToChannel, executePreAnnounce } from './meetup';
+import { formatDateKey } from '../../shared/meetup-dates';
 import { PRE_ANNOUNCE_TARGETS, runWeeklyLtAnnounce } from '../lt/index';
 
 /*
  * 毎週の定期実行（scheduler.ts の cron）と、開催確認の「今すぐ事前告知を投稿する」ボタンから呼ぶ処理。
  */
 
-export async function triggerConfirmMeetup(client: Client, isProd = true) {
+export async function triggerConfirmMeetup(client: Client, isProd = true, now: Date = new Date()) {
   const channelId = isProd ? config.operationsChannelId : config.testChannelId;
+  if (isProd) {
+    // 同じ日に 2 回呼ばれても 1 回しか送らない（定期実行が重なったときの保険）。
+    // 送る前に印を付けて、ほぼ同時に 2 回呼ばれたときも 2 回目を止める
+    const today = formatDateKey(now);
+    if (storage.confirmSentOn === today) {
+      console.log(`[開催確認] ${today} はもう送ったので送りません`);
+      return;
+    }
+    storage.confirmSentOn = today;
+  }
   // 定期の開催確認が週の区切り。前の週の回答や見送りを持ち越さない。
   if (isProd) {
     storage.confirmAnswered = false;
@@ -18,7 +29,9 @@ export async function triggerConfirmMeetup(client: Client, isProd = true) {
     storage.vrcEvent = null;
     storage.discordEventId = null;
   }
-  await sendConfirmMeetupToChannel(client, channelId);
+  const messageId = await sendConfirmMeetupToChannel(client, channelId);
+  if (isProd) await rememberConfirmMessage(client, channelId, messageId);
+  console.log(`[開催確認] ${isProd ? '運営' : 'テスト'}チャンネルに送りました（message ${messageId}）`);
 }
 
 export async function triggerPreAnnounce(client: Client, isProd = true) {

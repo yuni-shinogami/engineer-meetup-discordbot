@@ -7,27 +7,30 @@ const mocks = vi.hoisted(() => ({
     confirmAnswered: false,
     preAnnounceMissed: false,
     preAnnouncePostUrl: null as string | null,
+    confirmMessageId: null as string | null,
+    slidesPostedFor: null as string | null,
     test: { lastTweetId: null as string | null, preAnnouncePostUrl: null as string | null, lastInviteUrl: null as string | null },
     announcement(isProd: boolean) {
       return isProd ? this : this.test;
     },
   },
   triggerPreAnnounce: vi.fn(async () => {}),
-  postSlidesToChannel: vi.fn(async () => {}),
+  postSlidesToChannel: vi.fn(async (): Promise<boolean> => true),
   registerOnVrceve: vi.fn(),
   deleteFromVrceve: vi.fn(),
   registerVrcEvent: vi.fn(),
   deleteVrcEvent: vi.fn(),
   registerDiscordEvent: vi.fn(),
   deleteDiscordEvent: vi.fn(),
-}));
-
-vi.mock('../../../../config', () => ({
   config: {
     operationsChannelId: 'ops-channel-id',
     testChannelId: 'test-channel-id',
     canvaAutoPostSlides: false,
   },
+}));
+
+vi.mock('../../../../config', () => ({
+  config: mocks.config,
 }));
 vi.mock('../../../../../x/postAnnouncement', () => ({ postAnnouncement: vi.fn() }));
 vi.mock('../../../../storage', () => ({ storage: mocks.storage }));
@@ -55,13 +58,13 @@ import { handleConfirmMeetupButton, handleLatePreAnnounceButton } from '../confi
 
 type Payload = { content: string; components?: unknown[] };
 
-function buttonInteraction(customId: string, channelId = 'ops-channel-id') {
+function buttonInteraction(customId: string, channelId = 'ops-channel-id', messageId = 'msg-now') {
   return {
     customId,
     channelId,
     client: {},
     user: { id: 'user-1' },
-    message: { content: '【確認】今週エンジニア集会やる？' },
+    message: { id: messageId, content: '【確認】今週エンジニア集会やる？' },
     update: vi.fn().mockResolvedValue(undefined),
     editReply: vi.fn().mockResolvedValue(undefined),
     followUp: vi.fn().mockResolvedValue(undefined),
@@ -91,6 +94,80 @@ beforeEach(() => {
     confirmAnswered: false,
     preAnnounceMissed: false,
     preAnnouncePostUrl: null,
+    confirmMessageId: null,
+    slidesPostedFor: null,
+  });
+  mocks.config.canvaAutoPostSlides = false;
+  mocks.postSlidesToChannel.mockResolvedValue(true);
+});
+
+describe('二重に答えられたとき', () => {
+  it('最新ではない開催確認のボタンは受け付けず、今週の状態を変えない', async () => {
+    mocks.storage.confirmMessageId = 'msg-now';
+    mocks.storage.isScheduled = true;
+    const interaction = buttonInteraction(CONFIRM_MEETUP_NO, 'ops-channel-id', 'msg-old');
+
+    await handleConfirmMeetupButton(interaction);
+
+    const payload = interaction.update.mock.calls[0]![0] as Payload;
+    expect(payload.content).toContain('古いもの');
+    expect(payload.components).toEqual([]);
+    expect(mocks.storage.isScheduled).toBe(true);
+    expect(mocks.deleteFromVrceve).not.toHaveBeenCalled();
+  });
+
+  it('最新の開催確認がまだ覚えられていなければ（デプロイ直後など）、これまでどおり受け付ける', async () => {
+    const interaction = buttonInteraction(CONFIRM_MEETUP_YES, 'ops-channel-id', 'msg-any');
+    await handleConfirmMeetupButton(interaction);
+    expect(mocks.storage.isScheduled).toBe(true);
+  });
+
+  it('司会進行スライドは、同じ開催確認で 2 回配らない', async () => {
+    mocks.config.canvaAutoPostSlides = true;
+    mocks.storage.confirmMessageId = 'msg-now';
+
+    await handleConfirmMeetupButton(buttonInteraction(CONFIRM_MEETUP_YES));
+    const second = buttonInteraction(CONFIRM_MEETUP_YES);
+    await handleConfirmMeetupButton(second);
+
+    expect(mocks.postSlidesToChannel).toHaveBeenCalledTimes(1);
+    expect(mocks.storage.slidesPostedFor).toBe('msg-now');
+    expect(second.followUp).toHaveBeenCalledWith({ content: expect.stringContaining('配布済み') });
+  });
+
+  it('スライドの投稿に失敗したら、次の YES でもう一度配る', async () => {
+    mocks.config.canvaAutoPostSlides = true;
+    mocks.storage.confirmMessageId = 'msg-now';
+    mocks.postSlidesToChannel.mockResolvedValueOnce(false);
+
+    await handleConfirmMeetupButton(buttonInteraction(CONFIRM_MEETUP_YES));
+    await handleConfirmMeetupButton(buttonInteraction(CONFIRM_MEETUP_YES));
+
+    expect(mocks.postSlidesToChannel).toHaveBeenCalledTimes(2);
+  });
+
+  it('ほぼ同時に押されても、後の処理は前の処理が終わってから動く', async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    mocks.registerOnVrceve
+      .mockImplementationOnce(async () => {
+        order.push('1 回目の登録を始めた');
+        await new Promise<void>(r => { release = r; });
+        order.push('1 回目の登録が終わった');
+        return null;
+      })
+      .mockImplementationOnce(async () => {
+        order.push('2 回目の登録を始めた');
+        return null;
+      });
+
+    const first = handleConfirmMeetupButton(buttonInteraction(CONFIRM_MEETUP_YES));
+    const second = handleConfirmMeetupButton(buttonInteraction(CONFIRM_MEETUP_YES));
+    await new Promise(r => setTimeout(r, 0));
+    release();
+    await Promise.all([first, second]);
+
+    expect(order).toEqual(['1 回目の登録を始めた', '1 回目の登録が終わった', '2 回目の登録を始めた']);
   });
 });
 
