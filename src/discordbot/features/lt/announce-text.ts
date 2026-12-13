@@ -56,10 +56,12 @@ export function buildXAnnounceText(
   template = readXTemplate(),
   now: Date = new Date(),
 ): string {
+  // 置き換え先は関数で渡す。文字列で渡すと、名前やタイトルに入った `$&` などが特別な意味になり、
+  // 「A$&B」が「A{title}B」に化ける（verify/lean のモデルとの突き合わせで、書かれたとおりに載ることを確かめている）
   const compose = (title: string) => template
-    .replace('{when}', announceWhen(entry.eventDate, now))
-    .replace('{speaker}', speakerLabel(entry))
-    .replace('{title}', title);
+    .replace('{when}', () => announceWhen(entry.eventDate, now))
+    .replace('{speaker}', () => speakerLabel(entry))
+    .replace('{title}', () => title);
 
   const full = compose(entry.title);
   if (weightedLength(full) <= X_MAX_WEIGHT) return full;
