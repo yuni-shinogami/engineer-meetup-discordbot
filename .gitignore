@@ -9,3 +9,4 @@ src/**/__output__/
 .env
 .env.local
 state/
+verify/lean/.lake/

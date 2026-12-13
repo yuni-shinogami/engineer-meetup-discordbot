@@ -25,11 +25,21 @@ export function parseCustomId(customId: string): ParsedCustomId {
   return { key: parts.slice(0, 2).join(':'), args: parts.slice(2) };
 }
 
-/** ハンドラのキーと引数から customId を組み立てる（Discord の上限は 100 文字）。 */
+/**
+ * ハンドラのキーと引数から customId を組み立てる（Discord の上限は 100 文字）。
+ *
+ * parseCustomId で元に戻らない組み合わせは、押したときに別のハンドラへ届いてしまうので弾く。
+ * 元に戻るのは「キーが namespace:action でコロンを 1 つだけ含み、引数がコロンを含まない」か
+ * 「コロンを含まない旧形式のキーで、引数がない」ときに限る（verify/lean/CustomId.lean で証明）。
+ */
 export function buildCustomId(key: string, ...args: string[]): string {
   const customId = [key, ...args].join(':');
   if (customId.length > 100) {
     throw new Error(`customId が 100 文字を超えています: ${customId}`);
+  }
+  const parsed = parseCustomId(customId);
+  if (parsed.key !== key || parsed.args.length !== args.length || parsed.args.some((arg, i) => arg !== args[i])) {
+    throw new Error(`customId を分解すると元のキーと引数に戻りません（キーは namespace:action、引数にコロンは使えません）: ${customId}`);
   }
   return customId;
 }

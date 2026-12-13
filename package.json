@@ -8,6 +8,7 @@
     "start": "ts-node src/discordbot/index.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "verify:lean": "cd verify/lean && lake build && cd ../.. && vitest run --config verify/lean/vitest.config.ts",
     "deps:check": "depcruise src --config .dependency-cruiser.cjs --ignore-known",
     "deps:baseline": "depcruise-baseline src --config .dependency-cruiser.cjs",
     "deps:graph": "sh scripts/deps-graph.sh",
