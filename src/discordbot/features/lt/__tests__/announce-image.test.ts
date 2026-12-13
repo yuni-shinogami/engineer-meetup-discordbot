@@ -14,7 +14,10 @@ vi.mock('../materials', () => ({
 }));
 
 vi.mock('../store', () => ({
-  ltStore: { update: vi.fn((id: string, patch: object) => ({ ...entry({ id }), ...patch })) },
+  ltStore: {
+    get: vi.fn(),
+    update: vi.fn((id: string, patch: object) => ({ ...entry({ id }), ...patch })),
+  },
 }));
 
 import { ltStore } from '../store';

@@ -16,11 +16,12 @@ import { config } from '../../../config';
 import { buildCustomId } from '../../../interactions';
 import { postAnnounceImage, syncAnnounceImage } from '../announce-image';
 import { formatDateKey, formatMeetupDate, parseDateKey, upcomingMeetupDates } from '../../../shared/meetup-dates';
+import { withEntryLock } from '../entry-lock';
 import { applyLtEntryToPost, fetchLtThread } from '../forum';
 import { resolveOperatorEntry } from '../guard';
 import { materialExists } from '../materials';
 import { ltStore } from '../store';
-import { LtEntry, LtStatus, outstandingItems } from '../types';
+import { emptyAnnounce, LtEntry, LtStatus, outstandingItems } from '../types';
 import { formatError } from '../../../shared/interaction';
 
 export const LT_SCHEDULE_SELECT = 'lt:pick';
@@ -166,10 +167,23 @@ export function scheduleWarnings(eventDate: string, now: Date = new Date()): str
   return warnings;
 }
 
-/** 日程を確定したあとに移すステータス。素材集めや告知まで進んでいる場合は巻き戻さない。 */
-function scheduledStatus(current: LtStatus): LtStatus {
-  return current === 'applied' || current === 'cancelled' ? 'scheduled' : current;
+/**
+ * 日程を確定したあとに移すステータス。素材集めまで進んでいる場合は巻き戻さない。
+ * 告知した後に日付が変わったときは、新しい日付で告知を出し直すので「日程確定」に戻す。
+ */
+function scheduledStatus(current: LtStatus, reannounce: boolean): LtStatus {
+  if (current === 'applied' || current === 'cancelled') return 'scheduled';
+  if (reannounce && current === 'announced') return 'scheduled';
+  return current;
 }
+
+/** どこかの媒体に告知を投稿済みか。 */
+function hasAnnounced(entry: LtEntry): boolean {
+  return Object.values(entry.announce).some(result => result.ref !== null);
+}
+
+const REANNOUNCE_NOTE = '⚠️ 前の日付で告知した媒体がありました。新しい日付で告知を出し直せるよう、投稿済みの記録を消しました。'
+  + '前の投稿は必要なら手で消してください。';
 
 /**
  * 日程を確定し、ポストの表示と登壇者への連絡までを行う。
@@ -180,23 +194,34 @@ async function applySchedule(
   entry: LtEntry,
   eventDate: string,
 ): Promise<string> {
-  // ボタンを押した時点の空き状況で判断する。
+  // 告知や別の日程の変更と重ならないよう、応募ごとに 1 つずつ確定する。
+  // ボタンを押した時点の空き状況とレコードで判断する。
   // コンポーネントは作られた時点の状態を持っているため、別の応募が先に確定している可能性がある。
-  const others = competitorsOn(eventDate, entry);
-  if (others.length >= config.ltSlotsPerDay) {
-    const names = others.map(other => `**${other.speakerName}**（<#${other.id}>）`).join('、');
+  const result = await withEntryLock(entry.id, async () => {
+    const current = ltStore.get(entry.id) ?? entry;
+    const others = competitorsOn(eventDate, current);
+    if (others.length >= config.ltSlotsPerDay) return { others };
+
+    // 告知した後に日付が変わったら、投稿済みの記録を消して新しい日付で出し直す
+    const reannounce = current.eventDate !== eventDate && hasAnnounced(current);
+    const updated = ltStore.update(entry.id, {
+      eventDate,
+      status: scheduledStatus(current.status, reannounce),
+      ...(reannounce ? { announce: emptyAnnounce() } : {}),
+    });
+    return { current, updated, reannounce };
+  });
+  if ('others' in result) {
+    const names = result.others.map(other => `**${other.speakerName}**（<#${other.id}>）`).join('、');
     return `⛔ ${formatMeetupDate(eventDate)} は既に ${names} で埋まっています。\n`
       + '先にそちらのポストで「運営: 確定を取り消す」を実行してください。';
   }
 
-  const previous = entry.eventDate;
+  const previous = result.current.eventDate;
   // 素材が先にそろっている場合、この確定で初めて告知画像を作れるようになる。
   // 既に画像があるときは、新しい日付で作り直す。
-  const hadAnnounceImage = materialExists(entry.materials.announceImagePath);
-  const updated = await syncAnnounceImage(ltStore.update(entry.id, {
-    eventDate,
-    status: scheduledStatus(entry.status),
-  }));
+  const hadAnnounceImage = materialExists(result.current.materials.announceImagePath);
+  const updated = await syncAnnounceImage(result.updated);
 
   const thread = await fetchLtThread(interaction.client, entry.id);
   await applyLtEntryToPost(thread, updated, ltStore.slotUsageByDate(updated.isProd));
@@ -206,7 +231,7 @@ async function applySchedule(
   const headline = previous
     ? `✅ ${formatMeetupDate(previous)} → **${formatMeetupDate(eventDate)}** に変更しました。`
     : `✅ **${formatMeetupDate(eventDate)}** で確定しました。`;
-  return [headline, ...scheduleWarnings(eventDate)].join('\n');
+  return [headline, ...(result.reannounce ? [REANNOUNCE_NOTE] : []), ...scheduleWarnings(eventDate)].join('\n');
 }
 
 /** 確定内容を応募ポストに投稿する。登壇者が次にすることも併せて案内する。 */
@@ -324,7 +349,19 @@ export async function handleLtUnscheduleButton(interaction: ButtonInteraction, a
 
   try {
     const previous = entry.eventDate;
-    const updated = ltStore.update(entry.id, { eventDate: null, status: 'applied' });
+    // 告知と重ならないよう、応募ごとに 1 つずつ取り消す。告知していたら、投稿済みの記録も消す
+    const { updated, announced } = await withEntryLock(entry.id, async () => {
+      const current = ltStore.get(entry.id) ?? entry;
+      const announced = hasAnnounced(current);
+      return {
+        updated: ltStore.update(entry.id, {
+          eventDate: null,
+          status: 'applied',
+          ...(announced ? { announce: emptyAnnounce() } : {}),
+        }),
+        announced,
+      };
+    });
 
     const thread = await fetchLtThread(interaction.client, entry.id);
     // 確定 → 取り消し → 再確定と続けるとスレッド名の変更が
@@ -337,7 +374,10 @@ export async function handleLtUnscheduleButton(interaction: ButtonInteraction, a
       updated.speakerId,
     );
 
-    await interaction.editReply(`↩️ ${formatMeetupDate(previous)} の確定を取り消し、枠を解放しました。`);
+    await interaction.editReply([
+      `↩️ ${formatMeetupDate(previous)} の確定を取り消し、枠を解放しました。`,
+      ...(announced ? ['⚠️ 告知した媒体がありました。投稿済みの記録を消しました。前の投稿は必要なら手で消してください。'] : []),
+    ].join('\n'));
   } catch (error) {
     console.error('handleLtUnscheduleButton failed:', error);
     await interaction.editReply(formatError(error));

@@ -33,11 +33,15 @@ vi.mock('../materials', () => ({
   materialExists: (p: unknown) => typeof p === 'string' && p !== '',
 }));
 vi.mock('../store', () => ({
-  ltStore: { update: vi.fn((id: string, patch: object) => ({ ...entry({ id }), ...patch })) },
+  ltStore: {
+    get: vi.fn(),
+    update: vi.fn((id: string, patch: object) => ({ ...entry({ id }), ...patch })),
+  },
 }));
 
 import { ltStore } from '../store';
 import {
+  type AnnounceTarget,
   MEETUP_DAY_TARGETS,
   PRE_ANNOUNCE_TARGETS,
   announceLt,
@@ -79,6 +83,20 @@ const client = {
   channels: { fetch: vi.fn(async () => ({ send: mocks.channelSend })) },
 } as unknown as Client;
 
+/** announceLt はストアから今のレコードを読み直すので、渡すレコードをストアに置いてから呼ぶ */
+function announce(e: LtEntry, isProd: boolean, targets?: readonly AnnounceTarget[]) {
+  vi.mocked(ltStore.get).mockReturnValue(e);
+  return announceLt(client, e, isProd, targets);
+}
+
+/** 書き込みが読み直しに反映されるストア（割り込みを確かめるとき用） */
+function useLiveStore(initial: LtEntry): { current: () => LtEntry; set: (patch: Partial<LtEntry>) => void } {
+  let stored = initial;
+  vi.mocked(ltStore.get).mockImplementation(() => stored);
+  vi.mocked(ltStore.update).mockImplementation((_id, patch) => (stored = { ...stored, ...patch }));
+  return { current: () => stored, set: patch => { stored = { ...stored, ...patch }; } };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.postTweet.mockResolvedValue('tweet-1');
@@ -109,7 +127,7 @@ describe('missingForAnnounce', () => {
 
 describe('announceLt', () => {
   it('3媒体すべてに投稿し、参照を記録して告知済みにする', async () => {
-    const { entry: updated, outcomes } = await announceLt(client, entry(), true);
+    const { entry: updated, outcomes } = await announce(entry(), true);
 
     expect(mocks.postTweetWithImage).toHaveBeenCalledWith(expect.any(String), '/m/announce.png', true);
     expect(mocks.channelSend).toHaveBeenCalled();
@@ -127,7 +145,7 @@ describe('announceLt', () => {
   });
 
   it('告知画像が無ければ画像なしで投稿する', async () => {
-    await announceLt(client, entry({
+    await announce(entry({
       materials: { speakerIconPath: null, titleSlidePath: null, announceImagePath: null },
     }), true);
 
@@ -137,7 +155,7 @@ describe('announceLt', () => {
 
   // 黙って画像なしで出ると、運営が気づかないまま本番の告知になる
   it('画像なしで投稿したことを結果に明記する', async () => {
-    const { outcomes } = await announceLt(client, entry({
+    const { outcomes } = await announce(entry({
       materials: { speakerIconPath: null, titleSlidePath: null, announceImagePath: null },
     }), true);
 
@@ -149,7 +167,7 @@ describe('announceLt', () => {
   });
 
   it('画像があれば余計な注記は付けない', async () => {
-    const { outcomes } = await announceLt(client, entry(), true);
+    const { outcomes } = await announce(entry(), true);
 
     expect(outcomes.every(o => !o.message.includes('告知画像なし'))).toBe(true);
   });
@@ -159,7 +177,7 @@ describe('announceLt', () => {
     const posted = entry();
     posted.announce.x = { ref: 'tweet-old', postedAt: '2026-08-14T00:00:00.000Z' };
 
-    const { outcomes } = await announceLt(client, posted, true);
+    const { outcomes } = await announce(posted, true);
 
     expect(mocks.postTweetWithImage).not.toHaveBeenCalled();
     expect(outcomes.find(o => o.target === 'x')).toMatchObject({ status: 'skipped', ref: 'tweet-old' });
@@ -170,7 +188,7 @@ describe('announceLt', () => {
     const posted = entry();
     posted.announce.x = { ref: 'tweet-old', postedAt: '2026-08-14T00:00:00.000Z' };
 
-    await announceLt(client, posted, true);
+    await announce(posted, true);
 
     expect(ltStore.update).toHaveBeenCalledWith('t1', expect.objectContaining({
       announce: expect.objectContaining({
@@ -182,7 +200,7 @@ describe('announceLt', () => {
   it('1媒体が失敗しても他は投稿し、失敗分は記録しない', async () => {
     mocks.postTweetWithImage.mockRejectedValue(new Error('X rate limited'));
 
-    const { entry: updated, outcomes } = await announceLt(client, entry(), true);
+    const { entry: updated, outcomes } = await announce(entry(), true);
 
     expect(outcomes.find(o => o.target === 'x')).toMatchObject({ status: 'failed' });
     expect(outcomes.find(o => o.target === 'x')!.message).toContain('X rate limited');
@@ -197,7 +215,7 @@ describe('announceLt', () => {
     mocks.channelSend.mockRejectedValue(new Error('discord failed'));
     mocks.postLtGroupAnnouncement.mockRejectedValue(new Error('vrc failed'));
 
-    const { entry: updated, outcomes } = await announceLt(client, entry(), true);
+    const { entry: updated, outcomes } = await announce(entry(), true);
 
     expect(outcomes.every(o => o.status === 'failed')).toBe(true);
     expect(updated.status).toBe('ready');
@@ -207,7 +225,7 @@ describe('announceLt', () => {
     mocks.config.publicChannelId = '';
     mocks.config.vrcStateDir = '';
 
-    const { outcomes } = await announceLt(client, entry(), true);
+    const { outcomes } = await announce(entry(), true);
 
     expect(outcomes.find(o => o.target === 'discord')).toMatchObject({ status: 'skipped' });
     expect(outcomes.find(o => o.target === 'vrchat')).toMatchObject({ status: 'skipped' });
@@ -216,7 +234,7 @@ describe('announceLt', () => {
 
   // X は前日告知、Discord と VRChat は当日の開催告知に乗せるので、呼び出し側が媒体を絞る
   it('targets で指定した媒体だけに投稿する', async () => {
-    const { outcomes } = await announceLt(client, entry(), true, MEETUP_DAY_TARGETS);
+    const { outcomes } = await announce(entry(), true, MEETUP_DAY_TARGETS);
 
     expect(mocks.channelSend).toHaveBeenCalled();
     expect(mocks.postLtGroupAnnouncement).toHaveBeenCalled();
@@ -225,7 +243,7 @@ describe('announceLt', () => {
   });
 
   it('前日告知では X だけに投稿する', async () => {
-    const { outcomes } = await announceLt(client, entry(), true, PRE_ANNOUNCE_TARGETS);
+    const { outcomes } = await announce(entry(), true, PRE_ANNOUNCE_TARGETS);
 
     expect(mocks.postTweetWithImage).toHaveBeenCalled();
     expect(mocks.channelSend).not.toHaveBeenCalled();
@@ -237,20 +255,20 @@ describe('announceLt', () => {
     const posted = entry();
     posted.announce.x = { ref: '2060342403836649944', postedAt: 'now' };
 
-    await announceLt(client, posted, true, ['discord']);
+    await announce(posted, true, ['discord']);
 
     expect(mocks.channelSend.mock.calls[0]![0].content)
       .toContain('https://x.com/prod-account/status/2060342403836649944');
   });
 
   it('X が未投稿なら Discord 本文に URL を入れない', async () => {
-    await announceLt(client, entry(), true, ['discord']);
+    await announce(entry(), true, ['discord']);
 
     expect(mocks.channelSend.mock.calls[0]![0].content).not.toContain('https://x.com/');
   });
 
   it('テストモードではテストチャンネルへ投稿する', async () => {
-    await announceLt(client, entry(), false);
+    await announce(entry(), false);
 
     expect(client.channels.fetch).toHaveBeenCalledWith('test-ch');
     expect(mocks.postLtGroupAnnouncement).toHaveBeenCalledWith(
@@ -260,11 +278,41 @@ describe('announceLt', () => {
 
   // 掲示板に載るだけでは気づかれないので、インスタンス告知と同じく通知を飛ばす
   it('グループ通知の設定をそのまま渡す', async () => {
-    await announceLt(client, entry(), true);
+    await announce(entry(), true);
 
     expect(mocks.postLtGroupAnnouncement).toHaveBeenCalledWith(
       expect.objectContaining({ sendNotification: true }),
     );
+  });
+
+  // 「この内容で投稿する」の二度押しや、週次と手動の告知が重なったとき
+  it('同時に 2 回呼ばれても、同じ媒体には 1 回だけ投稿する', async () => {
+    useLiveStore(entry());
+
+    await Promise.all([announceLt(client, entry(), true, ['x']), announceLt(client, entry(), true, ['x'])]);
+
+    expect(mocks.postTweetWithImage).toHaveBeenCalledTimes(1);
+  });
+
+  // 「告知する」で確かめてから確認ボタンを押すまでの間に、日程が取り消されたとき
+  it('順番が来たときに開催日が無ければ投稿しない', async () => {
+    useLiveStore(entry({ eventDate: null, status: 'applied' }));
+
+    await expect(announceLt(client, entry(), true)).rejects.toThrow(/開催日/);
+    expect(mocks.postTweetWithImage).not.toHaveBeenCalled();
+  });
+
+  it('投稿を待つ間に変わったステータスを巻き戻さない', async () => {
+    const store = useLiveStore(entry({ status: 'scheduled' }));
+    // 投稿を待つ間に告知画像ができて「準備完了」になり、投稿自体は失敗した
+    mocks.postTweetWithImage.mockImplementation(async () => {
+      store.set({ status: 'ready' });
+      throw new Error('x failed');
+    });
+
+    await announceLt(client, entry({ status: 'scheduled' }), true, ['x']);
+
+    expect(store.current().status).toBe('ready');
   });
 });
 

@@ -111,6 +111,14 @@ describe('buildXAnnounceText', () => {
     expect(text).toContain('暁月蒼空さん @_Sora_Akatuki');
     expect(text).toContain('#エンジニア集会');
   });
+
+  it('タイトルや名前に $ が入っても、そのまま載せる', () => {
+    const text = buildXAnnounceText(
+      { ...source, speakerName: "$'さん", title: 'A$&B$`C' }, 'LT: {speaker} の {title}', THURSDAY,
+    );
+
+    expect(text).toBe("LT: $'さん @_Sora_Akatuki の A$&B$`C");
+  });
 });
 
 describe('buildDiscordAnnounceText', () => {

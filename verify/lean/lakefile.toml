@@ -1,9 +1,24 @@
 name = "customid"
 version = "0.1.0"
-defaultTargets = ["CustomId", "customid"]
+defaultTargets = ["CustomId", "InstanceName", "LtModel", "XAnnounce", "Match", "Schedule", "customid"]
 
 [[lean_lib]]
 name = "CustomId"
+
+[[lean_lib]]
+name = "InstanceName"
+
+[[lean_lib]]
+name = "LtModel"
+
+[[lean_lib]]
+name = "XAnnounce"
+
+[[lean_lib]]
+name = "Match"
+
+[[lean_lib]]
+name = "Schedule"
 
 [[lean_exe]]
 name = "customid"
