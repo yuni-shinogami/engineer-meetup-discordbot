@@ -50,6 +50,22 @@ describe('buildCustomId', () => {
   it('100文字を超えるとエラーになる', () => {
     expect(() => buildCustomId('lt:date', 'a'.repeat(100))).toThrow(/100 文字/);
   });
+
+  it('引数にコロンが入ると、分解で引数が割れるのでエラーになる', () => {
+    expect(() => buildCustomId('lt:date', 'a:b')).toThrow(/元のキーと引数に戻りません/);
+  });
+
+  it('コロンを含まないキーに引数を付けるとエラーになる', () => {
+    expect(() => buildCustomId('confirm', 'x')).toThrow(/元のキーと引数に戻りません/);
+  });
+
+  it('コロンを 2 つ含むキーはエラーになる', () => {
+    expect(() => buildCustomId('a:b:c')).toThrow(/元のキーと引数に戻りません/);
+  });
+
+  it('コロンを含まない旧形式のキーは、引数がなければ使える', () => {
+    expect(buildCustomId('confirm_meetup_yes')).toBe('confirm_meetup_yes');
+  });
 });
 
 describe('dispatchButton', () => {

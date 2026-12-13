@@ -1,0 +1,10 @@
+name = "customid"
+version = "0.1.0"
+defaultTargets = ["CustomId", "customid"]
+
+[[lean_lib]]
+name = "CustomId"
+
+[[lean_exe]]
+name = "customid"
+root = "Main"

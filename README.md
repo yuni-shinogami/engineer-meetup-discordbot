@@ -52,6 +52,7 @@ flowchart LR
 - **機能ごとのフォルダー**: `src/discordbot/features/<機能>/` に機能をまとめ、外に見せるものは `index.ts` だけにしています。
   機能が増えて全体を把握しにくくなったため、少しずつ PR を分けて移しました（[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）。
 - **import の決まりをテストで守る**: [dependency-cruiser](https://github.com/sverweij/dependency-cruiser) で「機能は他の機能の内部を直接 import しない」などの決まりを書き、`npm test` で検査しています。違反は 0 件です。
+- **ロジックを Lean で証明する**: ボタン ID の組み立てと分解が元に戻るのはどんな場合かを [Lean 4](https://lean-lang.org/) で証明し、TS の実装とランダム入力で突き合わせています（[verify/lean/](verify/lean/README.md)）。
 - **秘密をゲートウェイに集める**: VRChat のパスワードと 2FA の秘密鍵は vrchat-gateway、X の API キーは x-gateway、集会の YouTube チャンネルの認可は youtube-gateway だけが持ちます。Bot と録画用 PC には、許した API とアカウントだけを呼べるトークンしか渡していません（[docs/vrchat.md](docs/vrchat.md)、[recorder-pc/](recorder-pc/README.md)）。
 - **1 つの鍵で 1 つのことしかできない SSH**: 録画用 PC とブラウザ用 VM には、`command=` で実行できるスクリプトを 1 つに固定した鍵で入ります。Bot が乗っ取られても、その PC で好きなコマンドは打てません（[recorder-pc/](recorder-pc/README.md)、[browser-desktop/](browser-desktop/README.md)）。
 - **本番とテストの分離**: テスト用チャンネルから操作すると、投稿や登録は送らずに内容だけを返すか、テスト用のグループに作ります。
@@ -60,6 +61,7 @@ flowchart LR
 ## 使っている技術
 
 - **Bot**: TypeScript、discord.js、node-cron、Vitest、dependency-cruiser
+- **検証**: Lean 4（定理証明）
 - **告知画像**: React（テンプレート）、puppeteer-core と Chromium
 - **司会進行スライド**: Canva Connect API、poppler と ffmpeg（PDF を webm にする）
 - **録画用 PC**: PowerShell、Python、OBS、ffmpeg、VRChat の OSC
