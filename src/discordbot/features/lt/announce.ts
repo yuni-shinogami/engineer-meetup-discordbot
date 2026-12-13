@@ -8,6 +8,7 @@ import {
   buildVrchatAnnounce,
   buildXAnnounceText,
 } from './announce-text';
+import { withEntryLock } from './entry-lock';
 import { materialExists } from './materials';
 import { ltStore } from './store';
 import { LtAnnounceResult, LtEntry, needsTitle } from './types';
@@ -139,12 +140,33 @@ async function runTarget(
  *
  * `targets` で媒体を絞れる。普段の運用では X は前日告知（木曜）、Discord は当日の
  * 開催告知に乗せているので、呼び出し側がタイミングに応じて絞り込む。
+ *
+ * 同じ応募の告知・日程の変更とは 1 つずつ動かし、順番が来たらレコードを読み直す。
+ * 確認ボタンの二度押しでも、2 回目は投稿済みの媒体を飛ばすだけになる。
+ * 待っている間に日程が取り消されていたら、投稿せずに例外にする。
  */
-export async function announceLt(
+export function announceLt(
   client: Client,
   entry: LtEntry,
   isProd: boolean,
   targets: readonly AnnounceTarget[] = ANNOUNCE_TARGETS,
+): Promise<{ entry: LtEntry; outcomes: AnnounceOutcome[] }> {
+  return withEntryLock(entry.id, async () => {
+    const current = ltStore.get(entry.id);
+    if (!current) throw new Error(`LT レコードが見つかりません: ${entry.id}`);
+    const missing = missingForAnnounce(current);
+    if (missing.length > 0) {
+      throw new Error(`告知の前に次が必要です: ${missing.join('、')}`);
+    }
+    return announceCurrent(client, current, isProd, targets);
+  });
+}
+
+async function announceCurrent(
+  client: Client,
+  entry: LtEntry,
+  isProd: boolean,
+  targets: readonly AnnounceTarget[],
 ): Promise<{ entry: LtEntry; outcomes: AnnounceOutcome[] }> {
   const post: Record<AnnounceTarget, () => Promise<string | null>> = {
     x: () => announceToX(entry, isProd),
@@ -166,7 +188,9 @@ export async function announceLt(
       : outcome);
   }
 
-  const announce = { ...entry.announce };
+  // 投稿を待つ間に、告知画像ができて「準備完了」になっていることがある。今のレコードに足す
+  const latest = ltStore.get(entry.id) ?? entry;
+  const announce = { ...latest.announce };
   for (const outcome of outcomes) {
     if (outcome.status === 'posted' && outcome.ref) {
       announce[outcome.target] = { ref: outcome.ref, postedAt: nowIso() };
@@ -174,9 +198,9 @@ export async function announceLt(
   }
 
   const anyPosted = ANNOUNCE_TARGETS.some(target => announce[target].ref !== null);
-  const status = anyPosted && entry.status !== 'done' && entry.status !== 'cancelled'
+  const status = anyPosted && latest.eventDate && latest.status !== 'done' && latest.status !== 'cancelled'
     ? 'announced'
-    : entry.status;
+    : latest.status;
 
   return { entry: ltStore.update(entry.id, { announce, status }), outcomes };
 }

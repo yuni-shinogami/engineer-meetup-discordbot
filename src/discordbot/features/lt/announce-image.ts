@@ -43,9 +43,11 @@ export async function buildAnnounceImage(entry: LtEntry): Promise<LtEntry> {
   const buffer = await renderAnnounceImage(entry);
   const filePath = writeMaterial(entry.id, 'announceImage', buffer, 'png');
 
+  // 描いている間に告知が済んでいることがあるので、今のレコードから進める（「告知済み」を上書きしない）
+  const current = ltStore.get(entry.id) ?? entry;
   return ltStore.update(entry.id, {
-    materials: { ...entry.materials, announceImagePath: filePath },
-    status: entry.status === 'scheduled' ? 'ready' : entry.status,
+    materials: { ...current.materials, announceImagePath: filePath },
+    status: current.status === 'scheduled' ? 'ready' : current.status,
   });
 }
 

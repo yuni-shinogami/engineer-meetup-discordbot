@@ -44,6 +44,7 @@ import { ltStore } from '../../store';
 import {
   handleLtScheduleButton,
   handleLtScheduleSelect,
+  handleLtUnscheduleButton,
   LT_MANUAL_DATE_VALUE,
   normalizeDateInput,
   scheduleDateChoices,
@@ -286,6 +287,49 @@ describe('日程の確定', () => {
     );
   });
 
+  // 前の日付の告知が「投稿済み」のまま残ると、新しい日付の告知が出せない
+  it('告知した後に日付を変えると、投稿済みの記録を消して出し直せるようにする', async () => {
+    vi.mocked(ltStore.get).mockReturnValue(entry({
+      status: 'announced',
+      eventDate: '2026-08-14',
+      announce: {
+        x: { ref: 'tweet-old', postedAt: '2026-08-13T10:00:00.000Z' },
+        discord: { ref: null, postedAt: null },
+        vrchat: { ref: null, postedAt: null },
+      },
+    }));
+    const interaction = selectInteraction(['2026-09-04']);
+    await handleLtScheduleSelect(interaction, ['t1']);
+
+    expect(ltStore.update).toHaveBeenCalledWith('t1', {
+      eventDate: '2026-09-04',
+      status: 'scheduled',
+      announce: {
+        x: { ref: null, postedAt: null },
+        discord: { ref: null, postedAt: null },
+        vrchat: { ref: null, postedAt: null },
+      },
+    });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining('前の投稿は必要なら手で消して') }),
+    );
+  });
+
+  it('同じ日を選び直しても、告知はそのまま', async () => {
+    vi.mocked(ltStore.get).mockReturnValue(entry({
+      status: 'announced',
+      eventDate: '2026-09-04',
+      announce: {
+        x: { ref: 'tweet-old', postedAt: '2026-09-03T10:00:00.000Z' },
+        discord: { ref: null, postedAt: null },
+        vrchat: { ref: null, postedAt: null },
+      },
+    }));
+    await handleLtScheduleSelect(selectInteraction(['2026-09-04']), ['t1']);
+
+    expect(ltStore.update).toHaveBeenCalledWith('t1', { eventDate: '2026-09-04', status: 'announced' });
+  });
+
   it('「その他の日付」を選ぶと手入力のモーダルを開く', async () => {
     const interaction = selectInteraction([LT_MANUAL_DATE_VALUE]);
     await handleLtScheduleSelect(interaction, ['t1']);
@@ -319,5 +363,51 @@ describe('確定ボタン', () => {
     expect(payload.content).toContain('9月以降が助かります');
     expect(payload.ephemeral).toBe(true);
     expect(payload.components).toHaveLength(1);
+  });
+});
+
+describe('確定の取り消し', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(ltStore.update).mockImplementation((id, patch) => ({ ...entry({ id }), ...patch }));
+  });
+
+  function unscheduleInteraction() {
+    return {
+      user: { id: 'operator' },
+      member: { roles: ['op-role'] },
+      client: {},
+      reply: vi.fn().mockResolvedValue(undefined),
+      deferReply: vi.fn().mockResolvedValue(undefined),
+      editReply: vi.fn().mockResolvedValue(undefined),
+    } as unknown as ButtonInteraction & { editReply: ReturnType<typeof vi.fn> };
+  }
+
+  it('日程を外して受付中に戻す', async () => {
+    vi.mocked(ltStore.get).mockReturnValue(entry({ status: 'ready', eventDate: '2026-09-04' }));
+    await handleLtUnscheduleButton(unscheduleInteraction(), ['t1']);
+
+    expect(ltStore.update).toHaveBeenCalledWith('t1', { eventDate: null, status: 'applied' });
+  });
+
+  it('告知していたら、投稿済みの記録も消す', async () => {
+    vi.mocked(ltStore.get).mockReturnValue(entry({
+      status: 'announced',
+      eventDate: '2026-09-04',
+      announce: {
+        x: { ref: 'tweet-old', postedAt: '2026-09-03T10:00:00.000Z' },
+        discord: { ref: null, postedAt: null },
+        vrchat: { ref: null, postedAt: null },
+      },
+    }));
+    const interaction = unscheduleInteraction();
+    await handleLtUnscheduleButton(interaction, ['t1']);
+
+    expect(ltStore.update).toHaveBeenCalledWith('t1', expect.objectContaining({
+      eventDate: null,
+      status: 'applied',
+      announce: expect.objectContaining({ x: { ref: null, postedAt: null } }),
+    }));
+    expect(interaction.editReply).toHaveBeenCalledWith(expect.stringContaining('前の投稿は必要なら手で消して'));
   });
 });
