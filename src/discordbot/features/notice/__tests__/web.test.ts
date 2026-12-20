@@ -23,14 +23,16 @@ const mocks = vi.hoisted(() => {
       },
       newId: () => 'abc123',
       saveImageData: vi.fn(),
+      removeImage: vi.fn(),
     },
     postNotice: vi.fn(),
+    postNoticeTest: vi.fn(),
     config: { noticeWebPort: 0, noticeWebAllowedLogins: 'Owner@Example.com, second@example.com', meetupWeekday: 5, ltDateCandidates: 8 },
   };
 });
 
 vi.mock('../../../config', () => ({ config: mocks.config }));
-vi.mock('../post', () => ({ postNotice: mocks.postNotice }));
+vi.mock('../post', () => ({ postNotice: mocks.postNotice, postNoticeTest: mocks.postNoticeTest }));
 vi.mock('../store', () => ({
   noticeStore: mocks.store,
   NOTICE_IMAGE_MAX_BYTES: 5 * 1024 * 1024,
@@ -200,5 +202,42 @@ describe('直す・取り消す・出し直す', () => {
     stored({ status: 'scheduled' });
     expect((await post('api/notices/abc123/run', {})).status).toBe(400);
     expect(mocks.postNotice).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('テストで今すぐ出す', () => {
+  it('入力中の内容を、予約せずにテスト用の出し先へ出す（日時は見ない）', async () => {
+    mocks.postNoticeTest.mockResolvedValue(['✅ X（テスト）: url']);
+    const res = await post('api/notices/test', valid({ at: '', targets: ['x'], xText: '短い本文' }));
+    expect(await res.json()).toEqual({ lines: ['✅ X（テスト）: url'] });
+    expect(mocks.postNoticeTest).toHaveBeenCalledWith(
+      client,
+      expect.objectContaining({ text: '年末のお知らせ', xText: '短い本文', imagePath: null }),
+      ['x'],
+    );
+    expect(mocks.notices.size).toBe(0);
+  });
+
+  it('予約した告知の画像は、そのまま使う', async () => {
+    stored({ imagePath: '/state/notice-images/abc123.png' });
+    mocks.postNoticeTest.mockResolvedValue([]);
+    await post('api/notices/test', valid({ imageFrom: 'abc123' }));
+    expect(mocks.postNoticeTest.mock.calls[0]![1]).toMatchObject({ imagePath: '/state/notice-images/abc123.png' });
+    expect(mocks.store.removeImage).not.toHaveBeenCalled();
+  });
+
+  it('選び直した画像は一時的に置いて使い、出し終わったら消す（失敗しても消す）', async () => {
+    mocks.store.saveImageData.mockReturnValue('/state/notice-images/test-abc123.png');
+    mocks.postNoticeTest.mockRejectedValue(new Error('落ちた'));
+    const res = await post('api/notices/test', valid({ image: `data:image/png;base64,${Buffer.from([1]).toString('base64')}` }));
+    expect(res.status).toBe(500);
+    expect(mocks.postNoticeTest.mock.calls[0]![1]).toMatchObject({ imagePath: '/state/notice-images/test-abc123.png' });
+    expect(mocks.store.removeImage).toHaveBeenCalledWith('/state/notice-images/test-abc123.png');
+  });
+
+  it('文面に問題があれば出さない', async () => {
+    const res = await post('api/notices/test', valid({ targets: ['x'], text: 'あ'.repeat(141) }));
+    expect(res.status).toBe(400);
+    expect(mocks.postNoticeTest).not.toHaveBeenCalled();
   });
 });

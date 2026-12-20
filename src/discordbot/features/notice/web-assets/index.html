@@ -54,6 +54,7 @@ textarea#x-text { min-height: 5em; }
 .count.over { color: var(--danger); font-weight: 600; }
 .hint { font-size: .8rem; color: var(--muted); margin: 2px 0 0; }
 .prod-note { color: var(--prod); font-size: .85rem; }
+.note { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
 .error { background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 6px; padding: 8px 12px; margin: 12px 0; white-space: pre-wrap; }
 .drop { border: 1px dashed var(--line); border-radius: 6px; padding: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .drop.over { border-color: var(--accent); background: var(--soft); }
@@ -142,8 +143,10 @@ textarea#x-text { min-height: 5em; }
     </div>
 
     <div class="error" id="error" hidden></div>
+    <div class="note" id="note" hidden></div>
     <div class="actions">
       <button class="primary" id="save"></button>
+      <button id="test" title="いま入力している内容を、テスト用の X・Discord・VRChat グループに今すぐ出します。予約はそのままです">🧪 テストで今すぐ出す</button>
       <button id="run" hidden>▶ 残りを今すぐ出す</button>
       <button id="copy" hidden>複製して新しく作る</button>
       <span class="spacer"></span>
@@ -241,6 +244,7 @@ function open(n) {
   $('vrchat-notify').checked = current.vrchatNotify;
   $('file').value = '';
   $('error').hidden = true;
+  $('note').hidden = true;
   $('main').classList.add('editing');
   $('editor').hidden = false;
   renderList();
@@ -358,6 +362,18 @@ $('save').onclick = () => act($('save'), async () => {
   await load();
   toast(current.id ? '変更を保存しました。' : `予約しました。${notice.atLabel} に自動で出します。`);
   open(notices.find(n => n.id === notice.id));
+});
+
+// いま入力している内容を、テスト用の出し先に今すぐ出す。保存していない変更もそのまま試せ、予約には触らない
+$('test').onclick = () => act($('test'), async () => {
+  $('note').hidden = true;
+  const body = form();
+  if (image.mode === 'new') body.image = image.dataUrl;
+  else if (image.mode === 'none') body.image = null;
+  else body.imageFrom = current.id;
+  const { lines } = await api('POST', 'api/notices/test', body);
+  $('note').textContent = ['テスト用の出し先に出しました。予約はそのままです。', ...lines].join('\n');
+  $('note').hidden = false;
 });
 
 $('cancel').onclick = () => {

@@ -13,11 +13,14 @@ import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './ty
  * 告知は外向きの操作で取り消せないので、出せた出し先は 1 つずつ控え、やり直しても二重に出さない。
  */
 
-function imageOf(notice: Notice): string | null {
+/** 投稿に使う中身。予約したレコードのほか、まだ保存していない入力中の内容も渡せる。 */
+export type NoticeContent = Pick<Notice, 'isProd' | 'text' | 'xText' | 'vrchatTitle' | 'mention' | 'vrchatNotify' | 'imagePath'>;
+
+function imageOf(notice: NoticeContent): string | null {
   return notice.imagePath && fs.existsSync(notice.imagePath) ? notice.imagePath : null;
 }
 
-async function postToX(notice: Notice): Promise<string> {
+async function postToX(notice: NoticeContent): Promise<string> {
   const image = imageOf(notice);
   const id = image
     ? await postTweetWithImage(xTextOf(notice), image, notice.isProd)
@@ -25,7 +28,8 @@ async function postToX(notice: Notice): Promise<string> {
   return xPostUrl(id, notice.isProd);
 }
 
-async function postToDiscord(client: Client, notice: Notice): Promise<string> {
+/** quiet なら、ロールへのメンションは文面に出すだけで、通知は飛ばさない（テストで出すとき）。 */
+async function postToDiscord(client: Client, notice: NoticeContent, quiet = false): Promise<string> {
   const channelId = notice.isProd ? config.publicChannelId : config.testChannelId;
   if (!channelId) throw new Error('お知らせチャンネルが設定されていません');
   const channel = await client.channels.fetch(channelId) as TextChannel | null;
@@ -37,12 +41,12 @@ async function postToDiscord(client: Client, notice: Notice): Promise<string> {
     content: [roleId ? `<@&${roleId}>` : '', notice.text].filter(Boolean).join('\n'),
     files: image ? [new AttachmentBuilder(image)] : [],
     // 自由に書いた本文なので、明示したロール以外にはメンションを飛ばさない
-    allowedMentions: { roles: roleId ? [roleId] : [] },
+    allowedMentions: { roles: roleId && !quiet ? [roleId] : [] },
   });
   return message.url;
 }
 
-async function postToVrchat(notice: Notice): Promise<string> {
+async function postToVrchat(notice: NoticeContent): Promise<string> {
   if (!config.vrcStateDir) throw new Error('VRChat が設定されていません（VRC_STATE_DIR）');
   const id = await postLtGroupAnnouncement({
     isProd: notice.isProd,
@@ -103,4 +107,34 @@ export async function postNotice(client: Client, id: string): Promise<{ notice: 
   } finally {
     inFlight.delete(id);
   }
+}
+
+/**
+ * 告知の中身を、テスト用のアカウント・チャンネル・グループに今すぐ出して、結果の行を返す。
+ * 本番で出す前に、実際の見え方を確かめるためのもの。予約の状態や出し先ごとの控えには触らないので、
+ * 予約した告知はこの後も予定どおりに出る。Discord のロールへのメンションは、文面に出すだけで通知しない。
+ */
+export async function postNoticeTest(
+  client: Client,
+  content: Omit<NoticeContent, 'isProd'>,
+  targets: readonly NoticeTarget[],
+): Promise<string[]> {
+  const notice: NoticeContent = { ...content, isProd: false };
+  const post: Record<NoticeTarget, () => Promise<string>> = {
+    x: () => postToX(notice),
+    discord: () => postToDiscord(client, notice, true),
+    vrchat: () => postToVrchat(notice),
+  };
+  const lines: string[] = [];
+  for (const target of NOTICE_TARGETS) {
+    if (!targets.includes(target)) continue;
+    const label = NOTICE_TARGET_LABELS[target];
+    try {
+      lines.push(`✅ ${label}（テスト）: ${await post[target]()}`);
+    } catch (error) {
+      console.error(`告知のテスト投稿に失敗しました (${target}):`, error);
+      lines.push(`❌ ${label}（テスト）: 失敗 — ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return lines;
 }

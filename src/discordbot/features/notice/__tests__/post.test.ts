@@ -39,7 +39,7 @@ vi.mock('../../../../x/xBot', () => ({ postTweet: mocks.postTweet, postTweetWith
 vi.mock('../../../../vrchat/postLtAnnouncement', () => ({ postLtGroupAnnouncement: mocks.postGroup }));
 vi.mock('../../lt/index', () => ({ weightedLength: (text: string) => text.length * 2, X_MAX_WEIGHT: 280 }));
 
-import { postNotice } from '../post';
+import { postNotice, postNoticeTest } from '../post';
 import { GRACE_MS, recoverInterruptedNotices, runDueNotices } from '../runner';
 
 function notice(patch: Partial<Notice> = {}): Notice {
@@ -216,5 +216,54 @@ describe('時刻になった告知の見回り', () => {
     expect(mocks.postTweet).not.toHaveBeenCalled();
     expect(mocks.notices.get('aaaaaa')?.status).toBe('failed');
     expect((c.send.mock.calls[0]![0] as { content: string }).content).toContain('投稿の途中で Bot が止まりました');
+  });
+});
+
+describe('テストで今すぐ出す', () => {
+  const content = {
+    text: '年末のお知らせ',
+    xText: null,
+    vrchatTitle: null,
+    mention: true,
+    vrchatNotify: true,
+    imagePath: null,
+  };
+
+  it('選んだ出し先の、テスト用のアカウント・チャンネル・グループに出す', async () => {
+    const c = client();
+    const lines = await postNoticeTest(c.client, content, ['x', 'discord', 'vrchat']);
+
+    expect(mocks.postTweet).toHaveBeenCalledWith('年末のお知らせ', false);
+    expect(c.fetch).toHaveBeenCalledWith('ch-test');
+    expect(mocks.postGroup).toHaveBeenCalledWith(expect.objectContaining({ isProd: false, title: '年末のお知らせ' }));
+    expect(lines).toEqual([
+      '✅ X（テスト）: https://x.com/meetup_test/status/111',
+      '✅ Discord のお知らせ（テスト）: https://discord.com/channels/1/2/3',
+      '✅ VRChat グループ（テスト）: post_1',
+    ]);
+  });
+
+  it('Discord のロールへのメンションは文面に出すだけで、通知は飛ばさない', async () => {
+    const c = client();
+    await postNoticeTest(c.client, content, ['discord']);
+    expect(c.send.mock.calls[0]![0]).toMatchObject({
+      content: '<@&role-announce>\n年末のお知らせ',
+      allowedMentions: { roles: [] },
+    });
+  });
+
+  it('予約の状態にも、出し先ごとの控えにも触らない', async () => {
+    const before = notice({ targets: ['x'] });
+    const c = client();
+    await postNoticeTest(c.client, before, before.targets);
+    expect(mocks.notices.get('aaaaaa')).toEqual(before);
+  });
+
+  it('1 つ失敗しても残りは出し、失敗を結果に出す', async () => {
+    mocks.postTweet.mockRejectedValue(new Error('X が落ちています'));
+    const c = client();
+    const lines = await postNoticeTest(c.client, content, ['x', 'discord']);
+    expect(lines[0]).toBe('❌ X（テスト）: 失敗 — X が落ちています');
+    expect(lines[1]).toContain('✅ Discord のお知らせ（テスト）');
   });
 });
