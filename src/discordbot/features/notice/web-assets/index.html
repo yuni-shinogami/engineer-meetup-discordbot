@@ -150,6 +150,7 @@ textarea#x-text, textarea#vrchat-text { min-height: 5em; }
     <div class="actions">
       <button class="primary" id="save"></button>
       <button id="draft"></button>
+      <button id="publish" title="予約せずに、いま入力している内容を今すぐ出します。出す場所（本番かテスト）は上で選んだとおりです"></button>
       <button id="test" title="いま入力している内容を、テスト用の X・Discord・VRChat グループに今すぐ出します。予約はそのままです">🧪 テストで今すぐ出す</button>
       <button id="run" hidden>▶ 残りを今すぐ出す</button>
       <button id="copy" hidden>複製して新しく作る</button>
@@ -177,6 +178,8 @@ let current = null;
 // 画像。keep はそのまま、none は付けない（外す）、new は選び直した画像（dataUrl）
 let image = { mode: 'none', dataUrl: null };
 let cancelArmed = false;
+// 「今すぐ出す」は取り消せないので、2 回押して出す
+let publishArmed = false;
 // 変えられるのは、予約中の告知と下書き（と、まだ保存していない新しい告知）
 const isEditable = () => Boolean(current) && ['scheduled', 'draft'].includes(current.status);
 
@@ -241,6 +244,7 @@ function open(n) {
   current = n || { id: null, status: 'scheduled', isProd: true, targets: ['x', 'discord', 'vrchat'], text: '', xText: null, vrchatText: null, vrchatTitle: null, mention: true, vrchatNotify: true, atLocal: defaultAt(), results: {}, hasImage: false };
   image = { mode: current.hasImage ? 'keep' : 'none', dataUrl: null };
   cancelArmed = false;
+  publishArmed = false;
   $('at').value = current.atLocal;
   for (const [t] of TARGETS) $(`t-${t}`).checked = current.targets.includes(t);
   $('m-prod').checked = current.isProd;
@@ -335,6 +339,8 @@ function refresh() {
   $('draft').hidden = !editable;
   $('draft').textContent = !current.id ? '下書きとして保存する' : draft ? '下書きを保存する' : '下書きに戻す';
   $('draft').title = current.id && !draft ? '予約から外して、下書きに戻します。この告知は、もう一度予約するまで出ません' : '予約せずに、書きかけのまま残します。日時や出し先が決まっていなくても保存できます';
+  $('publish').hidden = !editable;
+  $('publish').textContent = !publishArmed ? '📣 今すぐ出す' : f.isProd ? 'もう一度押すと、本番に今すぐ出します' : 'もう一度押すと、テスト用の出し先に今すぐ出します';
   $('run').hidden = !['failed', 'missed'].includes(current.status);
   $('copy').hidden = !current.id;
   $('cancel').hidden = !current.id || !['draft', 'scheduled', 'failed', 'missed'].includes(current.status);
@@ -363,7 +369,7 @@ function pickImage(file) {
 
 $('new').onclick = () => open(null);
 $('close').onclick = close;
-$('editor').addEventListener('input', () => { cancelArmed = false; refresh(); });
+$('editor').addEventListener('input', () => { cancelArmed = false; publishArmed = false; refresh(); });
 $('file').onchange = () => pickImage($('file').files[0]);
 $('image-remove').onclick = () => { image = { mode: 'none', dataUrl: null }; $('file').value = ''; refresh(); };
 for (const type of ['dragenter', 'dragover']) $('drop').addEventListener(type, e => { e.preventDefault(); $('drop').classList.add('over'); });
@@ -397,6 +403,21 @@ $('test').onclick = () => act($('test'), async () => {
   $('note').textContent = ['テスト用の出し先に出しました。予約はそのままです。', ...lines].join('\n');
   $('note').hidden = false;
 });
+
+// 予約せずに、いま入力している内容を今すぐ出す。取り消せないので 2 回押す
+$('publish').onclick = () => {
+  if (!publishArmed) { publishArmed = true; refresh(); return; }
+  act($('publish'), async () => {
+    const body = form();
+    if (image.mode === 'new') body.image = image.dataUrl;
+    else if (image.mode === 'none') body.image = null;
+    const { notice, lines } = current.id ? await api('POST', `api/notices/${current.id}/publish`, body) : await api('POST', 'api/notices/publish', body);
+    await load();
+    toast(notice.status === 'done' ? '告知を出しました。' : '出せなかった出し先があります。');
+    open(notices.find(n => n.id === notice.id));
+    if (notice.status !== 'done') showError(new Error(lines.join('\n')));
+  });
+};
 
 $('cancel').onclick = () => {
   if (!cancelArmed) { cancelArmed = true; refresh(); return; }

@@ -290,3 +290,45 @@ describe('下書き', () => {
     expect(mocks.notices.get('abc123')?.status).toBe('cancelled');
   });
 });
+
+describe('予約せずに今すぐ出す', () => {
+  const posted = () => mocks.postNotice.mockImplementation(async (_client: unknown, id: string) => ({
+    notice: mocks.store.update(id, { status: 'done' }),
+    lines: ['✅ X: url'],
+  }));
+
+  it('新しい告知を、日時を決めずにその場で出す。出した告知は記録に残る', async () => {
+    posted();
+    const res = await post('api/notices/publish', valid({ at: '', targets: ['x'] }));
+    expect(await res.json()).toMatchObject({ notice: { id: 'abc123', status: 'done' }, lines: ['✅ X: url'] });
+    expect(mocks.postNotice).toHaveBeenCalledWith(client, 'abc123');
+    const saved = mocks.notices.get('abc123')!;
+    expect(saved).toMatchObject({ text: '年末のお知らせ', targets: ['x'], isProd: true, createdBy: 'owner@example.com' });
+    // 出した日時が入る
+    expect(Math.abs(new Date(saved.at!).getTime() - Date.now())).toBeLessThan(60_000);
+  });
+
+  it('下書きや予約中の告知を、入力中の内容に直してから出す', async () => {
+    posted();
+    stored({ status: 'draft', at: null });
+    const res = await post('api/notices/abc123/publish', valid({ text: '直した本文', targets: ['discord'] }));
+    expect(res.status).toBe(200);
+    expect(mocks.notices.get('abc123')).toMatchObject({ text: '直した本文', targets: ['discord'], status: 'done' });
+    expect(mocks.postNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it('文面に問題があれば、保存も投稿もしない', async () => {
+    const res = await post('api/notices/publish', valid({ targets: ['x'], text: 'あ'.repeat(141) }));
+    expect(res.status).toBe(400);
+    expect(mocks.notices.size).toBe(0);
+    expect(mocks.postNotice).not.toHaveBeenCalled();
+  });
+
+  it('出し終わった告知・取り消した告知は、もう一度は出さない', async () => {
+    for (const status of ['done', 'cancelled'] as const) {
+      stored({ status });
+      expect((await post('api/notices/abc123/publish', valid())).status).toBe(400);
+    }
+    expect(mocks.postNotice).not.toHaveBeenCalled();
+  });
+});

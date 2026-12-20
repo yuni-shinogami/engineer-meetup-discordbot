@@ -199,6 +199,33 @@ async function route(client: Client, req: IncomingMessage, res: ServerResponse, 
     return;
   }
 
+  // 入力中の内容を、予約せずに今すぐ出す（新しい告知は /publish、予約中の告知や下書きは /<ID>/publish）。
+  // 出した告知は記録に残り、出せなかった出し先は後から「残りを今すぐ出す」で出し直せる
+  if (method === 'POST' && ((id === 'publish' && !action) || (id && action === 'publish'))) {
+    const body = await readJson(req);
+    const existing = action === 'publish' ? editableOrThrow(id!) : null;
+    const fields = readContent(body);
+    const problems = contentProblems(fields);
+    if (problems.length > 0) throw new BadRequest(problems.join('\n'));
+    const targetId = existing?.id ?? noticeStore.newId();
+    // image: 文字列なら差し替え、null なら外す、無ければそのまま
+    let imagePath = existing?.imagePath ?? null;
+    if (typeof body['image'] === 'string') imagePath = saveDataUrl(targetId, body['image']);
+    else if (body['image'] === null) imagePath = null;
+    // 出した日時を記録に残す。書いてすぐ投稿を始めるので、見回りが先に出すことはない（同じ告知は同時に 1 回しか動かない）
+    const at = new Date().toISOString();
+    if (existing) {
+      editableOrThrow(targetId);
+      noticeStore.update(targetId, { ...fields, imagePath, at, status: 'scheduled' });
+    } else {
+      noticeStore.add(targetId, { ...fields, imagePath, at, createdBy: login, channelId: '' });
+    }
+    const result = await postNotice(client, targetId);
+    if (!result) throw new BadRequest('この告知は、いま投稿しているところか、もう出し終わっています。');
+    send(res, 200, { notice: toJson(result.notice), lines: result.lines });
+    return;
+  }
+
   if (method === 'POST' && !id) {
     const body = await readJson(req);
     // draft: true なら、予約せずに下書きとして残す
