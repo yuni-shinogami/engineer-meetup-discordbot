@@ -114,17 +114,24 @@ export class NoticeStore {
     }
     if (!response.ok) throw new NoticeImageError(`画像を取得できませんでした (HTTP ${response.status})`);
 
-    const extension = noticeImageExtension(response.headers.get('content-type'));
+    return this.saveImageData(id, Buffer.from(await response.arrayBuffer()), response.headers.get('content-type'));
+  }
+
+  /** 画像の中身を確かめて保存し、そのパスを返す。同じ告知の前の画像（拡張子が違うもの）は消す。 */
+  saveImageData(id: string, buffer: Buffer, contentType: string | null): string {
+    const extension = noticeImageExtension(contentType);
     if (!extension) {
       throw new NoticeImageError('対応していない画像形式です。PNG / JPEG / WebP / GIF のいずれかでお願いします。');
     }
-    const buffer = Buffer.from(await response.arrayBuffer());
     if (buffer.byteLength > NOTICE_IMAGE_MAX_BYTES) {
       const mb = (buffer.byteLength / 1024 / 1024).toFixed(1);
       throw new NoticeImageError(`画像が大きすぎます（${mb}MB）。X に添付できる 5MB 以下にしてください。`);
     }
 
     fs.mkdirSync(this.imagesDir, { recursive: true });
+    for (const existing of fs.readdirSync(this.imagesDir)) {
+      if (existing.startsWith(`${id}.`)) fs.unlinkSync(path.join(this.imagesDir, existing));
+    }
     const filePath = path.join(this.imagesDir, `${id}.${extension}`);
     const tmp = `${filePath}.tmp`;
     fs.writeFileSync(tmp, buffer);

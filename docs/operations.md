@@ -152,6 +152,18 @@ systemctl daemon-reload
 systemctl enable --now engineer-meetup-bot engineer-meetup-deploy.timer
 ```
 
+## 予約した告知の管理画面
+
+`.env` に `NOTICE_WEB_PORT`（例: 8090）と `NOTICE_WEB_ALLOWED_LOGINS`（使ってよい人の tailnet のログイン名）を書いて Bot を再起動すると、
+Bot が 127.0.0.1 のそのポートで管理画面を待ち受けます。サーバーで次を 1 度だけ実行すると、tailnet の中から `https://<ホスト名>.<tailnet>.ts.net/` で開けます。
+
+```bash
+sudo tailscale serve --bg http://127.0.0.1:8090
+```
+
+インターネットには出しません（`tailscale funnel` は使わない）。画面は `Tailscale-User-Login` のヘッダーで人を確かめるので、
+このポートを tailscale serve 以外から届く場所（0.0.0.0 など）に出さないでください。
+
 ## テスト
 
 ```bash

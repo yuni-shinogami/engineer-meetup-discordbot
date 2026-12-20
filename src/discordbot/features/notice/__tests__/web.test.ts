@@ -1,0 +1,204 @@
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
+import type { AddressInfo } from 'net';
+import type { Server } from 'http';
+import type { Client } from 'discord.js';
+import type { Notice, NoticeInput } from '../types';
+
+const mocks = vi.hoisted(() => {
+  const notices = new Map<string, Notice>();
+  return {
+    notices,
+    store: {
+      list: () => [...notices.values()].sort((a, b) => a.at.localeCompare(b.at)),
+      get: (id: string) => notices.get(id),
+      update: (id: string, patch: Partial<Notice>) => {
+        const updated = { ...notices.get(id)!, ...patch };
+        notices.set(id, updated);
+        return updated;
+      },
+      add: (id: string, input: NoticeInput) => {
+        const notice: Notice = { ...input, id, createdAt: 't', status: 'scheduled', results: {} };
+        notices.set(id, notice);
+        return notice;
+      },
+      newId: () => 'abc123',
+      saveImageData: vi.fn(),
+    },
+    postNotice: vi.fn(),
+    config: { noticeWebPort: 0, noticeWebAllowedLogins: 'Owner@Example.com, second@example.com', meetupWeekday: 5, ltDateCandidates: 8 },
+  };
+});
+
+vi.mock('../../../config', () => ({ config: mocks.config }));
+vi.mock('../post', () => ({ postNotice: mocks.postNotice }));
+vi.mock('../store', () => ({
+  noticeStore: mocks.store,
+  NOTICE_IMAGE_MAX_BYTES: 5 * 1024 * 1024,
+  NoticeImageError: class NoticeImageError extends Error {},
+}));
+vi.mock('../../lt/index', () => ({ weightedLength: (text: string) => text.length * 2, X_MAX_WEIGHT: 280 }));
+
+import { createNoticeWebServer } from '../web';
+
+let server: Server;
+let base: string;
+const client = {} as Client;
+
+const OWNER = { 'Tailscale-User-Login': 'owner@example.com' };
+const WRITE = { ...OWNER, 'X-Notice-Web': '1', 'Content-Type': 'application/json' };
+
+const request = (path: string, init: RequestInit = {}) => fetch(`${base}${path}`, init);
+const post = (path: string, body: unknown, headers: Record<string, string> = WRITE, method = 'POST') =>
+  request(path, { method, headers, body: JSON.stringify(body) });
+
+const valid = (patch: Record<string, unknown> = {}) => ({
+  at: '2099-12-25T20:00',
+  targets: ['x', 'discord'],
+  isProd: true,
+  text: '年末のお知らせ',
+  xText: '',
+  vrchatTitle: '',
+  mention: true,
+  vrchatNotify: false,
+  ...patch,
+});
+
+function stored(patch: Partial<Notice> = {}): Notice {
+  mocks.store.add('abc123', {
+    isProd: true,
+    at: new Date(2099, 11, 25, 20, 0).toISOString(),
+    text: '本文',
+    xText: null,
+    vrchatTitle: null,
+    targets: ['x'],
+    mention: true,
+    vrchatNotify: true,
+    imagePath: null,
+    createdBy: 'owner@example.com',
+    channelId: '',
+  });
+  return mocks.store.update('abc123', patch);
+}
+
+beforeAll(async () => {
+  server = createNoticeWebServer(client);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+});
+
+afterAll(() => new Promise<void>(resolve => server.close(() => resolve())));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.notices.clear();
+});
+
+describe('誰が使えるか', () => {
+  it('tailnet のログイン名が無い・許可していない人は、画面も API も使えない', async () => {
+    expect((await request('')).status).toBe(403);
+    expect((await request('api/notices', { headers: { 'Tailscale-User-Login': 'stranger@example.com' } })).status).toBe(403);
+  });
+
+  it('許可した人は使える（大文字と小文字は区別しない）', async () => {
+    const page = await request('', { headers: OWNER });
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('<title>告知の予約</title>');
+    const list = await request('api/notices', { headers: { 'Tailscale-User-Login': 'OWNER@example.com' } });
+    expect(await list.json()).toMatchObject({ me: 'owner@example.com', notices: [] });
+  });
+
+  it('書き換えは、画面の JavaScript が付けるヘッダーが無ければ断る（ほかのサイトから送らせない）', async () => {
+    const res = await post('api/notices', valid(), { ...OWNER, 'Content-Type': 'application/json' });
+    expect(res.status).toBe(403);
+    expect(mocks.notices.size).toBe(0);
+  });
+});
+
+describe('予約する', () => {
+  it('日時・出し先・文面を送ると予約し、結果は運営チャンネルに知らせる設定にする', async () => {
+    const res = await post('api/notices', valid());
+    expect(res.status).toBe(200);
+    expect(mocks.notices.get('abc123')).toMatchObject({
+      at: new Date(2099, 11, 25, 20, 0).toISOString(),
+      targets: ['x', 'discord'],
+      isProd: true,
+      text: '年末のお知らせ',
+      xText: null,
+      vrchatTitle: null,
+      mention: true,
+      vrchatNotify: false,
+      imagePath: null,
+      createdBy: 'owner@example.com',
+      channelId: '',
+      status: 'scheduled',
+    });
+    const { notice } = await res.json() as { notice: Record<string, unknown> };
+    expect(notice).toMatchObject({ id: 'abc123', atLocal: '2099-12-25T20:00', atLabel: '12月25日(金) 20:00', hasImage: false });
+    // サーバーのファイルのパスは画面に渡さない
+    expect(notice).not.toHaveProperty('imagePath');
+  });
+
+  it('画像を付けたら保存する', async () => {
+    mocks.store.saveImageData.mockReturnValue('/state/notice-images/abc123.png');
+    await post('api/notices', valid({ image: `data:image/png;base64,${Buffer.from([1, 2, 3]).toString('base64')}` }));
+    expect(mocks.store.saveImageData).toHaveBeenCalledWith('abc123', Buffer.from([1, 2, 3]), 'image/png');
+    expect(mocks.notices.get('abc123')?.imagePath).toBe('/state/notice-images/abc123.png');
+  });
+
+  it('過ぎた日時・読めない日時・出し先なし・X に長すぎる文面は、理由を返して予約しない', async () => {
+    for (const patch of [{ at: '2020-01-01T10:00' }, { at: 'あした' }, { targets: [] }, { text: 'あ'.repeat(141) }]) {
+      const res = await post('api/notices', valid(patch));
+      expect(res.status, JSON.stringify(patch)).toBe(400);
+      expect((await res.json() as { error: string }).error).not.toBe('');
+    }
+    expect(mocks.notices.size).toBe(0);
+  });
+});
+
+describe('直す・取り消す・出し直す', () => {
+  it('予約中の告知は、文面・日時・出し先を変えられる', async () => {
+    stored();
+    const res = await post('api/notices/abc123', valid({ at: '2099-12-26T21:30', text: '直した本文', targets: ['discord'] }), WRITE, 'PUT');
+    expect(res.status).toBe(200);
+    expect(mocks.notices.get('abc123')).toMatchObject({
+      at: new Date(2099, 11, 26, 21, 30).toISOString(),
+      text: '直した本文',
+      targets: ['discord'],
+    });
+  });
+
+  it('画像は、送らなければそのまま、null なら外す', async () => {
+    stored({ imagePath: '/state/notice-images/abc123.png' });
+    await post('api/notices/abc123', valid(), WRITE, 'PUT');
+    expect(mocks.notices.get('abc123')?.imagePath).toBe('/state/notice-images/abc123.png');
+    await post('api/notices/abc123', valid({ image: null }), WRITE, 'PUT');
+    expect(mocks.notices.get('abc123')?.imagePath).toBeNull();
+  });
+
+  it('出し終わった告知は変えられない', async () => {
+    stored({ status: 'done' });
+    const res = await post('api/notices/abc123', valid({ text: '直した本文' }), WRITE, 'PUT');
+    expect(res.status).toBe(400);
+    expect(mocks.notices.get('abc123')?.text).toBe('本文');
+  });
+
+  it('予約中の告知は取り消せる。出し終わった告知は取り消せない', async () => {
+    stored();
+    expect((await post('api/notices/abc123/cancel', {})).status).toBe(200);
+    expect(mocks.notices.get('abc123')?.status).toBe('cancelled');
+    stored({ status: 'done' });
+    expect((await post('api/notices/abc123/cancel', {})).status).toBe(400);
+  });
+
+  it('「残りを今すぐ出す」は、出せなかった告知・時刻を過ぎた告知だけで動く', async () => {
+    stored({ status: 'failed' });
+    mocks.postNotice.mockResolvedValue({ notice: { ...mocks.notices.get('abc123')!, status: 'done' }, lines: ['✅ X: url'] });
+    const res = await post('api/notices/abc123/run', {});
+    expect(await res.json()).toMatchObject({ notice: { status: 'done' }, lines: ['✅ X: url'] });
+    expect(mocks.postNotice).toHaveBeenCalledWith(client, 'abc123');
+
+    stored({ status: 'scheduled' });
+    expect((await post('api/notices/abc123/run', {})).status).toBe(400);
+    expect(mocks.postNotice).toHaveBeenCalledTimes(1);
+  });
+});
