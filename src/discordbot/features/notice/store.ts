@@ -138,6 +138,11 @@ export class NoticeStore {
     fs.renameSync(tmp, filePath);
     return filePath;
   }
+
+  /** 保存した画像を消す（テストで出すために一時的に置いた画像の片付け）。無ければ何もしない。 */
+  removeImage(filePath: string): void {
+    fs.rmSync(filePath, { force: true });
+  }
 }
 
 /** プロセス全体で共有する、予約した告知のストア。 */

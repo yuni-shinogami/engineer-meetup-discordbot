@@ -4,7 +4,7 @@ import path from 'path';
 import { Client } from 'discord.js';
 import { config } from '../../config';
 import { contentProblems, formatWhen, formatWhenInput, NOTICE_TEXT_MAX, parseWhen, VRCHAT_TITLE_MAX } from './notice';
-import { postNotice } from './post';
+import { postNotice, postNoticeTest } from './post';
 import { NOTICE_IMAGE_MAX_BYTES, NoticeImageError, noticeStore } from './store';
 import { Notice, NOTICE_TARGETS, NoticeTarget } from './types';
 import { X_MAX_WEIGHT } from '../lt/index';
@@ -70,9 +70,10 @@ function toJson(notice: Notice) {
   };
 }
 
-/** 画面から送られた文面・出し先・日時を確かめて、レコードに入れる形にする。 */
-function readFields(body: Record<string, unknown>, now: Date) {
-  const text = (value: unknown) => (typeof value === 'string' ? value.replace(/\r\n/g, '\n').trim() : '');
+const text = (value: unknown) => (typeof value === 'string' ? value.replace(/\r\n/g, '\n').trim() : '');
+
+/** 画面から送られた文面と出し先を、レコードに入れる形にする（確かめるのは呼び出し側）。 */
+function readContent(body: Record<string, unknown>) {
   const targets = NOTICE_TARGETS.filter(target => Array.isArray(body['targets']) && (body['targets'] as unknown[]).includes(target));
   const fields = {
     text: text(body['text']),
@@ -83,6 +84,12 @@ function readFields(body: Record<string, unknown>, now: Date) {
     mention: body['mention'] !== false,
     vrchatNotify: body['vrchatNotify'] !== false,
   };
+  return fields;
+}
+
+/** 画面から送られた文面・出し先・日時を確かめて、レコードに入れる形にする。 */
+function readFields(body: Record<string, unknown>, now: Date) {
+  const fields = readContent(body);
   const at = parseWhen(text(body['at']).replace('T', ' '), now);
   const problems = contentProblems(fields);
   if (!at) problems.unshift('日時を読めませんでした。');
@@ -150,6 +157,23 @@ async function route(client: Client, req: IncomingMessage, res: ServerResponse, 
   // ここから下は書き換え。ほかのサイトのページから送らせないよう、画面の JavaScript だけが付けられるヘッダーを求める
   if (req.headers['x-notice-web'] !== '1') {
     send(res, 403, { error: 'この画面からの操作だけを受け付けます。' });
+    return;
+  }
+
+  // 入力中の内容を、テスト用の出し先に今すぐ出す。予約には触らない（まだ予約していない内容でも試せる）
+  if (method === 'POST' && id === 'test' && !action) {
+    const body = await readJson(req);
+    const fields = readContent(body);
+    const problems = contentProblems(fields);
+    if (problems.length > 0) throw new BadRequest(problems.join('\n'));
+    // image: 文字列なら選び直した画像、null なら画像なし、無ければ imageFrom の告知に付いている画像
+    const temporary = typeof body['image'] === 'string' ? saveDataUrl(`test-${noticeStore.newId()}`, body['image']) : null;
+    const saved = body['image'] === undefined && typeof body['imageFrom'] === 'string' ? noticeStore.get(body['imageFrom'])?.imagePath ?? null : null;
+    try {
+      send(res, 200, { lines: await postNoticeTest(client, { ...fields, imagePath: temporary ?? saved }, fields.targets) });
+    } finally {
+      if (temporary) noticeStore.removeImage(temporary);
+    }
     return;
   }
 
