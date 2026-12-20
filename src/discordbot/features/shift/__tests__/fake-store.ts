@@ -60,6 +60,9 @@ export const fakeStore = {
   rememberName(userId: string, name: string): void {
     this.names.set(userId, name);
   },
+  hasName(userId: string): boolean {
+    return this.names.has(userId);
+  },
   nameOf(userId: string): string {
     return this.names.get(userId) ?? userId;
   },

@@ -48,6 +48,32 @@ export function shiftHostOn(date: string): string | null {
   return shiftStore.get(date)?.userId ?? null;
 }
 
+/** 名前を引けなかった人。Bot を起動し直すまで、同じ人を何度も引きにいかない（管理画面は 30 秒おきに読み直す）。 */
+const unresolvedNames = new Set<string>();
+
+/**
+ * 表示名の控えが無い人の名前を、Discord から引いて控える。サーバーでの表示名を使い、サーバーにいなければアカウントの名前を使う。
+ * 名前を控えるのは希望のボタンを押したときなので、前の形式で入った担当や、/shift set で決めた担当には控えが無いことがある。
+ */
+export async function resolveNames(client: Client, userIds: readonly string[]): Promise<void> {
+  for (const userId of new Set(userIds)) {
+    if (shiftStore.hasName(userId) || unresolvedNames.has(userId)) continue;
+    try {
+      const guild = await client.guilds.fetch(config.guildId);
+      const member = await guild.members.fetch(userId);
+      shiftStore.rememberName(userId, member.displayName);
+    } catch {
+      try {
+        const user = await client.users.fetch(userId);
+        shiftStore.rememberName(userId, user.globalName ?? user.username);
+      } catch (error) {
+        unresolvedNames.add(userId);
+        console.error(`シフトの担当・希望者の名前を引けませんでした (${userId}):`, error);
+      }
+    }
+  }
+}
+
 /** シフト表に出す開催日。希望を募集している日のうち、今日以降のもの（早い順、ボタンの数まで）。 */
 export function boardDates(from: Date = new Date()): string[] {
   const today = formatDateKey(from);

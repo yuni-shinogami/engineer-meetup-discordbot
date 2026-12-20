@@ -3,7 +3,7 @@ import { Client } from 'discord.js';
 import { config } from '../../config';
 import { AdminWebHandler, BadRequest, readJson, sendJson, sendPage } from '../../shared/admin-web';
 import { formatDateKey, formatMeetupDate, parseDateKey } from '../../shared/meetup-dates';
-import { MAX_BOARD_DATES, postBoard, refreshBoard, shiftChannel, staffRoleId } from './shift';
+import { MAX_BOARD_DATES, postBoard, refreshBoard, resolveNames, shiftChannel, staffRoleId } from './shift';
 import { shiftStore } from './store';
 
 /*
@@ -16,15 +16,18 @@ const SHIFT_HTML = path.join(__dirname, 'web-assets', 'shift.html');
 const person = (userId: string) => ({ id: userId, name: shiftStore.nameOf(userId) });
 
 /** 画面に渡す、今日以降の開催日ごとの状態（募集しているか・担当・希望者）。 */
-function state(login: string, now: Date) {
+async function state(client: Client, login: string, now: Date) {
   const today = formatDateKey(now);
+  const dates = shiftStore.knownDates().filter(date => date >= today);
+  // 名前の控えが無い人（前の形式で入った担当など）は、Discord から名前を引く
+  await resolveNames(client, dates.flatMap(date => [...shiftStore.wishesOn(date), ...(shiftStore.get(date) ? [shiftStore.get(date)!.userId] : [])]));
   return {
     me: login,
     today,
     weekday: config.meetupWeekday,
     defaultCount: config.shiftWeeks,
     maxDates: MAX_BOARD_DATES,
-    dates: shiftStore.knownDates().filter(date => date >= today).map(date => {
+    dates: dates.map(date => {
       const host = shiftStore.get(date);
       return {
         date,
@@ -67,7 +70,7 @@ export const shiftWebHandler: AdminWebHandler = async ({ req, res, client, metho
   const now = new Date();
 
   if (method === 'GET' && !action) {
-    sendJson(res, 200, state(login, now));
+    sendJson(res, 200, await state(client, login, now));
     return true;
   }
   if (method !== 'POST') return false;
@@ -86,7 +89,7 @@ export const shiftWebHandler: AdminWebHandler = async ({ req, res, client, metho
     const role = body['mention'] !== false ? staffRoleId() : '';
     const range = dates.length > 1 ? `${formatMeetupDate(dates[0]!)}〜${formatMeetupDate(dates[dates.length - 1]!)}` : formatMeetupDate(dates[0]!);
     await postBoard(client, `${role ? `<@&${role}> ` : ''}📅 主催のシフトの希望を募集します（${range}）。入れる日のボタンを押してください。`, role ? [role] : []);
-    sendJson(res, 200, state(login, now));
+    sendJson(res, 200, await state(client, login, now));
     return true;
   }
 
@@ -102,7 +105,7 @@ export const shiftWebHandler: AdminWebHandler = async ({ req, res, client, metho
     const replaced = previous ? `（<@${previous.userId}> さんから入れ替え）` : '';
     const warning = await announce(client, `✅ ${formatMeetupDate(date)} の主催の担当は <@${userId}> さんに決まりました${replaced}。よろしくお願いします！`, userId);
     await refreshBoard(client);
-    sendJson(res, 200, { ...state(login, now), warning });
+    sendJson(res, 200, { ...await state(client, login, now), warning });
     return true;
   }
   // 決めた担当を外す（希望は残るので、ほかの人を承認し直せる）
@@ -112,14 +115,14 @@ export const shiftWebHandler: AdminWebHandler = async ({ req, res, client, metho
     shiftStore.clear(date);
     const warning = await announce(client, `ℹ️ ${formatMeetupDate(date)} の主催の担当（<@${previous.userId}> さん）を外しました。`, previous.userId);
     await refreshBoard(client);
-    sendJson(res, 200, { ...state(login, now), warning });
+    sendJson(res, 200, { ...await state(client, login, now), warning });
     return true;
   }
   // その日の募集をやめる（休みの日など）。出ていた希望と、決めた担当は残す
   if (action === 'close') {
     if (!shiftStore.closeDate(date)) throw new BadRequest('この日は、いま募集していません。画面を読み直してください。');
     await refreshBoard(client);
-    sendJson(res, 200, state(login, now));
+    sendJson(res, 200, await state(client, login, now));
     return true;
   }
   return false;
