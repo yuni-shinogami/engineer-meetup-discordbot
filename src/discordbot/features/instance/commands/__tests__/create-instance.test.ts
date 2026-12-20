@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   createInstance: vi.fn(),
   registerInstance: vi.fn(),
   store: { get: vi.fn() },
+  shiftHostOn: vi.fn((): string | null => null),
   storage: {
     lastInviteUrl: null as string | null,
     test: { lastTweetId: null as string | null, preAnnouncePostUrl: null as string | null, lastInviteUrl: null as string | null },
@@ -25,6 +26,7 @@ vi.mock('../../../../config', () => ({ config: mocks.config }));
 vi.mock('../../../../storage', () => ({ storage: mocks.storage }));
 vi.mock('../../vrc-links', () => ({ vrcLinkStore: mocks.store }));
 vi.mock('../../../lt/store', () => ({ ltStore: {} }));
+vi.mock('../../../shift/index', () => ({ shiftHostOn: mocks.shiftHostOn }));
 vi.mock('../../../../../vrchat/createInstance', () => ({
   createInstance: mocks.createInstance,
   registerInstance: mocks.registerInstance,
@@ -75,6 +77,7 @@ beforeEach(() => {
   mocks.config.ltRecorderSshTarget = '';
   mocks.config.ltRecorderSshKey = '';
   mocks.store.get.mockReturnValue(undefined);
+  mocks.shiftHostOn.mockReturnValue(null);
   mocks.createInstance.mockResolvedValue({
     inviteUrl: 'https://vrchat.com/i/abcd',
     location: LOCATION,
@@ -286,5 +289,53 @@ describe('URL を指定したとき', () => {
     await handleCreateInstanceCommand(i);
 
     expect(reply(i)).toContain('閉じられています');
+  });
+});
+
+describe('今日の主催の担当（シフト）への招待', () => {
+  function production() {
+    const i = interaction();
+    (i.options as unknown as { getBoolean: () => boolean }).getBoolean = () => true;
+    return i;
+  }
+
+  const invitesOf = () => (mocks.createInstance.mock.calls[0]![2] as { extraInvites: unknown[] }).extraInvites;
+
+  it('本番では、VRChat アカウントを登録している担当にも招待を送る', async () => {
+    mocks.shiftHostOn.mockReturnValue('discord-host');
+    mocks.store.get.mockImplementation((id: string) => (id === 'discord-host' ? { vrcUserId: USER_ID } : undefined));
+
+    await handleCreateInstanceCommand(production());
+
+    expect(invitesOf()).toEqual([{ userId: USER_ID, label: '今日の主催の担当' }]);
+  });
+
+  it('担当が VRChat アカウントを登録していなければ、招待できなかったと知らせる', async () => {
+    mocks.shiftHostOn.mockReturnValue('discord-host');
+    const i = production();
+
+    await handleCreateInstanceCommand(i);
+
+    expect(invitesOf()).toEqual([]);
+    expect(reply(i)).toContain('今日の主催の担当 <@discord-host> さんは VRChat アカウントが未登録');
+  });
+
+  it('作った本人が担当なら、招待は本人への 1 通だけにする', async () => {
+    mocks.shiftHostOn.mockReturnValue('discord-actor');
+    mocks.store.get.mockReturnValue({ vrcUserId: USER_ID });
+
+    await handleCreateInstanceCommand(production());
+
+    expect(invitesOf()).toEqual([{ userId: USER_ID, label: 'あなた' }]);
+  });
+
+  it('テストモードでは担当に招待を送らない', async () => {
+    mocks.shiftHostOn.mockReturnValue('discord-host');
+    mocks.store.get.mockImplementation((id: string) => (id === 'discord-host' ? { vrcUserId: USER_ID } : undefined));
+
+    await handleCreateInstanceCommand(interaction());
+
+    expect(mocks.shiftHostOn).not.toHaveBeenCalled();
+    expect(invitesOf()).toEqual([]);
   });
 });

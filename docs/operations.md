@@ -12,6 +12,7 @@
 | `state/lt-materials/` | LT 告知の素材画像 | `LT_MATERIALS_DIR` |
 | `state/latest.json` | 直近に作成したインスタンス情報 | `VRC_STATE_DIR` |
 | `state/vrc-links.json` | Discord ↔ VRChat アカウント対応表 | `VRC_LINK_STORE_PATH` |
+| `state/shifts.json` | スタッフのシフト（開催日ごとの主催の担当） | `SHIFT_STORE_PATH` |
 | `state/activity/` | サーバーのアクティビティの日別・ユーザー別集計と、ユーザー名の対応表（`users.json`） | `ACTIVITY_DIR` |
 | `state/canva-tokens.json` | Canva のリフレッシュトークン（`npm run canva:login` が書く） | `CANVA_STATE_DIR` |
 

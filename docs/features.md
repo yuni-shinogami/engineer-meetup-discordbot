@@ -88,5 +88,16 @@
    - **analytics への受け渡し**: engineer-meetup-analytics は、取得用の鍵で ssh して `activity` を送ると、`state/activity/` の日別ファイルと `users.json` を tar.gz で受け取ります（`deploy/analytics-export.sh`。コマンドなしなら前からの LT の記録）。このスクリプトは鍵を置いたユーザーの権限で動くので、`install -m 755 -o root -g root deploy/analytics-export.sh /usr/local/bin/analytics-export` でコピーし、authorized_keys の `command=` をそこに向けます。変えたときはもう一度コピーしてください。
    - 参加・退出は特権 Intent（Server Members）が要るので、Developer Portal の Bot 設定で **Server Members Intent** を有効にしてから `ACTIVITY_MEMBER_EVENTS=true` にしたときだけ数えます。有効にしないまま `true` にすると Bot がログインできません。
 
-10. **権限制御**
+10. **スタッフのシフト (`/shift`)**
+   - 主催の代わりに進行するスタッフが、担当する開催日を登録します。担当は 1 日に 1 人で、誰も入っていない日はいつもどおり主催が進行します。
+   - **スタッフはロールで決めます**（`STAFF_ROLE_ID`。未設定なら運営ロールの人）。スタッフが増えたり減ったりしたら、Discord でロールを付け外しするだけで、Bot の設定は変えません。
+   - `/shift board` でシフト表（直近 6 回分。`SHIFT_WEEKS`）を出します。日付のボタンを押すと自分がその日の担当に入り、自分が入っている日のボタンを押すと外れます。ほかの人が入っている日は変えられません。
+   - 運営は `/shift set date:12/25 user:@スタッフ` で担当を決めたり入れ替えたりでき、`/shift clear date:12/25` で外せます。日付は開催曜日だけです。
+   - **空いている日の知らせ（月曜 12:05）**: 直近 2 回（`SHIFT_OPEN_NOTICE_WEEKS`）の開催日に担当がいない日があれば、スタッフのロールにメンションしてシフト表を出します。全部決まっていれば何も送りません。
+   - **担当へのリマインド（前日 20:00・当日 18:00）**: 担当がいる日だけ、担当にメンションします。開催確認に NO と答えた週は送りません。
+   - 知らせの送り先は `SHIFT_CHANNEL_ID`（未設定なら運営チャンネル）です。
+   - **インスタンスへの招待**: 本番の `/create-instance` は、その日の担当にも招待を送ります（担当が `/vrc-link` で VRChat アカウントを登録している場合）。
+
+11. **権限制御**
    - `/lt-apply` と `/lt-material` を除く全コマンドは `OPERATOR_ROLE_ID` で指定したロールを持つユーザーのみ実行可能です（この 2 つは登壇者本人が使うため）。
+   - `/shift board` とシフト表のボタンは、スタッフのロール（`STAFF_ROLE_ID`）の人も使えます。

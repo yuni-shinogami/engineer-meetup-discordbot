@@ -3,6 +3,7 @@ import { existsSync } from 'fs';
 import { config, ltForumChannelId } from '../../../config';
 import { storage } from '../../../storage';
 import { CRON_SCHEDULES } from '../../meetup/index';
+import { SHIFT_SCHEDULES } from '../../shift/index';
 import { formatDateKey, formatMeetupDate } from '../../../shared/meetup-dates';
 import { fetchLtForum } from '../../lt/index';
 import { LT_STATUS_LABELS, resolveLtTags } from '../../lt/index';
@@ -108,7 +109,7 @@ export async function handleStatusCommand(interaction: ChatInputCommandInteracti
     upcoming.length ? `・確定済みの登壇:\n${upcoming.join('\n')}` : '・確定済みの登壇: なし',
     '',
     '**自動実行スケジュール**',
-    ...CRON_SCHEDULES.map(({ label, expr, description }) =>
+    ...[...CRON_SCHEDULES, ...SHIFT_SCHEDULES].map(({ label, expr, description }) =>
       `・${label} \`${expr}\`\n　次回: ${formatNextRun(expr)}　${description}`
     ),
   ];
