@@ -1,0 +1,220 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Client } from 'discord.js';
+import type { Notice } from '../types';
+
+const mocks = vi.hoisted(() => {
+  const notices = new Map<string, Notice>();
+  return {
+    notices,
+    store: {
+      list: () => [...notices.values()].sort((a, b) => a.at.localeCompare(b.at)),
+      get: (id: string) => notices.get(id),
+      update: (id: string, patch: Partial<Notice>) => {
+        const updated = { ...notices.get(id)!, ...patch };
+        notices.set(id, updated);
+        return updated;
+      },
+    },
+    postTweet: vi.fn(),
+    postTweetWithImage: vi.fn(),
+    postGroup: vi.fn(),
+    postNotice: vi.fn(),
+    config: {
+      publicChannelId: 'ch-public',
+      testChannelId: 'ch-test',
+      operationsChannelId: 'ch-ops',
+      announceRoleId: 'role-announce',
+      vrcStateDir: '/state',
+      xAccount: 'meetup',
+      testXAccount: 'meetup_test',
+      meetupWeekday: 5,
+      ltDateCandidates: 8,
+    },
+  };
+});
+
+vi.mock('../../../config', () => ({ config: mocks.config }));
+vi.mock('../store', () => ({ noticeStore: mocks.store }));
+vi.mock('../../../../x/xBot', () => ({ postTweet: mocks.postTweet, postTweetWithImage: mocks.postTweetWithImage }));
+vi.mock('../../../../vrchat/postLtAnnouncement', () => ({ postLtGroupAnnouncement: mocks.postGroup }));
+vi.mock('../../lt/index', () => ({ weightedLength: (text: string) => text.length * 2, X_MAX_WEIGHT: 280 }));
+
+import { postNotice } from '../post';
+import { GRACE_MS, recoverInterruptedNotices, runDueNotices } from '../runner';
+
+function notice(patch: Partial<Notice> = {}): Notice {
+  const base: Notice = {
+    id: 'aaaaaa',
+    isProd: true,
+    at: new Date(2026, 11, 25, 20, 0).toISOString(),
+    text: '年末のお知らせ\n12/25 が年内最後の集会です',
+    xText: null,
+    vrchatTitle: null,
+    targets: ['x', 'discord', 'vrchat'],
+    mention: true,
+    vrchatNotify: true,
+    imagePath: null,
+    createdBy: 'operator',
+    createdAt: 't',
+    channelId: 'ch-registered',
+    status: 'scheduled',
+    results: {},
+    ...patch,
+  };
+  mocks.notices.set(base.id, base);
+  return base;
+}
+
+function client() {
+  const send = vi.fn().mockResolvedValue({ url: 'https://discord.com/channels/1/2/3' });
+  const fetch = vi.fn().mockResolvedValue({ send });
+  return { client: { channels: { fetch } } as unknown as Client, send, fetch };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.notices.clear();
+  mocks.postTweet.mockResolvedValue('111');
+  mocks.postTweetWithImage.mockResolvedValue('222');
+  mocks.postGroup.mockResolvedValue('post_1');
+});
+
+describe('告知の投稿', () => {
+  it('選んだ出し先すべてに出し、出し先ごとに控えを残して投稿済みにする', async () => {
+    notice();
+    const c = client();
+    const result = await postNotice(c.client, 'aaaaaa');
+
+    expect(mocks.postTweet).toHaveBeenCalledWith('年末のお知らせ\n12/25 が年内最後の集会です', true);
+    expect(c.fetch).toHaveBeenCalledWith('ch-public');
+    expect(c.send.mock.calls[0]![0]).toMatchObject({
+      content: '<@&role-announce>\n年末のお知らせ\n12/25 が年内最後の集会です',
+      allowedMentions: { roles: ['role-announce'] },
+    });
+    expect(mocks.postGroup).toHaveBeenCalledWith({
+      isProd: true,
+      title: '年末のお知らせ',
+      body: '年末のお知らせ\n12/25 が年内最後の集会です',
+      sendNotification: true,
+    });
+    expect(result?.notice.status).toBe('done');
+    expect(result?.notice.results).toMatchObject({
+      x: { ref: 'https://x.com/meetup/status/111' },
+      discord: { ref: 'https://discord.com/channels/1/2/3' },
+      vrchat: { ref: 'post_1' },
+    });
+    expect(result?.lines).toHaveLength(3);
+  });
+
+  it('X 用の本文・タイトル・メンションなし・通知なし・テストの出し先を使い分ける', async () => {
+    notice({ isProd: false, xText: '短い本文', vrchatTitle: 'お知らせ', mention: false, vrchatNotify: false });
+    const c = client();
+    await postNotice(c.client, 'aaaaaa');
+
+    expect(mocks.postTweet).toHaveBeenCalledWith('短い本文', false);
+    expect(c.fetch).toHaveBeenCalledWith('ch-test');
+    expect(c.send.mock.calls[0]![0]).toMatchObject({ content: '年末のお知らせ\n12/25 が年内最後の集会です', allowedMentions: { roles: [] } });
+    expect(mocks.postGroup).toHaveBeenCalledWith(expect.objectContaining({ isProd: false, title: 'お知らせ', sendNotification: false }));
+  });
+
+  it('選んでいない出し先には出さない', async () => {
+    notice({ targets: ['discord'] });
+    const c = client();
+    const result = await postNotice(c.client, 'aaaaaa');
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.postGroup).not.toHaveBeenCalled();
+    expect(result?.notice.status).toBe('done');
+  });
+
+  it('画像があれば X と Discord に付ける', async () => {
+    notice({ targets: ['x', 'discord'], imagePath: __filename });
+    const c = client();
+    await postNotice(c.client, 'aaaaaa');
+    expect(mocks.postTweetWithImage).toHaveBeenCalledWith(expect.any(String), __filename, true);
+    expect((c.send.mock.calls[0]![0] as { files: unknown[] }).files).toHaveLength(1);
+  });
+
+  it('1 つ失敗しても残りは出し、やり直すと失敗した出し先だけに出す', async () => {
+    notice();
+    mocks.postGroup.mockRejectedValueOnce(new Error('VRChat が混んでいます'));
+    const c = client();
+
+    const first = await postNotice(c.client, 'aaaaaa');
+    expect(first?.notice.status).toBe('failed');
+    expect(first?.notice.results.vrchat).toMatchObject({ ref: null, error: 'VRChat が混んでいます' });
+
+    const second = await postNotice(c.client, 'aaaaaa');
+    expect(second?.notice.status).toBe('done');
+    expect(mocks.postTweet).toHaveBeenCalledTimes(1);
+    expect(c.send).toHaveBeenCalledTimes(1);
+    expect(mocks.postGroup).toHaveBeenCalledTimes(2);
+  });
+
+  it('取り消した告知・出し終わった告知には何もしない', async () => {
+    notice({ status: 'cancelled' });
+    const c = client();
+    expect(await postNotice(c.client, 'aaaaaa')).toBeNull();
+    notice({ status: 'done' });
+    expect(await postNotice(c.client, 'aaaaaa')).toBeNull();
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+  });
+
+  it('同じ告知を同時に 2 回動かしても、出すのは 1 回だけ', async () => {
+    notice({ targets: ['x'] });
+    const c = client();
+    const [a, b] = await Promise.all([postNotice(c.client, 'aaaaaa'), postNotice(c.client, 'aaaaaa')]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+    expect(mocks.postTweet).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('時刻になった告知の見回り', () => {
+  const AT = new Date(2026, 11, 25, 20, 0);
+
+  it('時刻になった告知を出し、登録したチャンネルに結果を知らせる', async () => {
+    notice({ targets: ['x'] });
+    const c = client();
+    expect(await runDueNotices(c.client, new Date(AT.getTime() + 5000))).toBe(1);
+    expect(mocks.postTweet).toHaveBeenCalledTimes(1);
+    expect(c.fetch).toHaveBeenCalledWith('ch-registered');
+    expect((c.send.mock.calls[0]![0] as { content: string }).content).toContain('✅ 予約した告知を出しました。');
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('done');
+  });
+
+  it('時刻の前の告知と、予約中でない告知には触らない', async () => {
+    notice({ targets: ['x'] });
+    notice({ id: 'bbbbbb', targets: ['x'], status: 'cancelled', at: new Date(2026, 11, 20).toISOString() });
+    const c = client();
+    expect(await runDueNotices(c.client, new Date(AT.getTime() - 1000))).toBe(0);
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+  });
+
+  it('時刻を大きく過ぎていたら出さず、過ぎたと知らせて「今すぐ出す」ボタンを付ける', async () => {
+    notice({ targets: ['x'] });
+    const c = client();
+    await runDueNotices(c.client, new Date(AT.getTime() + GRACE_MS + 1000));
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('missed');
+    const message = c.send.mock.calls[0]![0] as { content: string; components: { toJSON(): { components: { custom_id: string }[] } }[] };
+    expect(message.content).toContain('過ぎていたので、出していません');
+    expect(message.components[0]!.toJSON().components.map(b => b.custom_id)).toEqual(['notice:run:aaaaaa', 'notice:cancel:aaaaaa']);
+  });
+
+  it('出せなかった出し先があれば、そう知らせる', async () => {
+    notice({ targets: ['x'] });
+    mocks.postTweet.mockRejectedValue(new Error('X が落ちています'));
+    const c = client();
+    await runDueNotices(c.client, AT);
+    expect((c.send.mock.calls[0]![0] as { content: string }).content).toContain('出せなかった出し先があります');
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('failed');
+  });
+
+  it('投稿の途中で止まっていた告知は、出し直さずに知らせる', async () => {
+    notice({ targets: ['x'], status: 'posting' });
+    const c = client();
+    expect(await recoverInterruptedNotices(c.client)).toBe(1);
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('failed');
+    expect((c.send.mock.calls[0]![0] as { content: string }).content).toContain('投稿の途中で Bot が止まりました');
+  });
+});

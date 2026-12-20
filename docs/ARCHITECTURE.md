@@ -11,7 +11,7 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 
 | 分類 | 場所 | 中身 |
 | :--- | :--- | :--- |
-| 機能 | `features/<機能>/` | `lt`（LT）・`calendar`（イベント登録）・`slides`（司会進行スライド）・`meetup`（開催確認と告知）・`instance`（VRChat の操作と録画）・`activity`（活動の集計）・`shift`（スタッフのシフト）・`admin`（運営向けの確認） |
+| 機能 | `features/<機能>/` | `lt`（LT）・`calendar`（イベント登録）・`slides`（司会進行スライド）・`meetup`（開催確認と告知）・`instance`（VRChat の操作と録画）・`activity`（活動の集計）・`shift`（スタッフのシフト）・`notice`（予約した告知）・`admin`（運営向けの確認） |
 | 共通の部品 | `shared/` | どの機能からも使うもの |
 | 土台 | `config.ts`・`storage.ts`・`interactions.ts` | 設定・週の状態・customId とコマンドの振り分け |
 | 入口 | `index.ts`・`register-commands.ts`・`scheduler.ts` | 起動して機能を登録する・スラッシュコマンドを Discord に登録する・cron |
@@ -36,6 +36,7 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 | 司会進行スライド | `/slides`・開催確認の YES | `features/slides/`・`src/canva/`・`src/video/` |
 | 活動の集計 | Discord のイベント（メッセージ・リアクション・VC・参加と退出）・`npm run activity:backfill` | `features/activity/` |
 | スタッフのシフト | `/shift`・シフト表の日付のボタン・月曜 12:05 と毎日 20:00・18:00（cron） | `features/shift/`（`commands/shift.ts`・`shift.ts`・`reminders.ts`・`store.ts`）。cron の時刻は `features/shift/schedules.ts`。`/create-instance` がその日の担当を招待に使う |
+| 予約した告知 | `/notice`・内容の確認のボタンとモーダル・20 秒おきの見回り（起動時に始める） | `features/notice/`（`commands/notice.ts`・`notice.ts`・`post.ts`・`runner.ts`・`view.ts`・`store.ts`） |
 | 状態の確認 | `/status`・`/check-permissions` | `features/admin/` |
 | （共通の部品） | どの機能からも使う | `shared/interaction.ts`（運営ロールの確認・エラーの返信）・`shared/x-post-url.ts`（ツイートの URL）・`shared/meetup-dates.ts`（開催日の算出と日付の書式） |
 
@@ -136,6 +137,13 @@ src/
         store.ts        シフトの永続化（state/shifts.json、原子的書き込み）
         reminders.ts    空いている日の知らせと、担当への前日・当日のリマインド
         schedules.ts    シフトの知らせの時刻（cron 式。SHIFT_OPEN_CRON・SHIFT_EVE_CRON・SHIFT_DAY_CRON で変えられる）
+      notice/         予約した告知（決めた日時に 1 回だけ出す告知）と /notice
+        types.ts        告知のレコード・出し先・状態
+        notice.ts       日時の読み書きと、文面の決まり（X の文字数・VRChat グループのタイトル）
+        store.ts        予約の永続化（state/notices.json、原子的書き込み）と、添付した画像の保存
+        post.ts         X・Discord のお知らせ・VRChat グループへの投稿（出せた出し先を控え、二重に出さない）
+        runner.ts       時刻になった告知を出す見回りと、運営への結果の知らせ
+        view.ts         内容の確認のメッセージとボタン
       admin/          運営向けの確認（/status・/check-permissions）
         next-run.ts     cron 式から次に動く時刻を出す（/status に表示する）
     shared/

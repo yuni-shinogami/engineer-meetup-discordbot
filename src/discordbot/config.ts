@@ -150,6 +150,11 @@ export const config = {
   shiftWeeks: intEnv('SHIFT_WEEKS', 6),
   /** 担当が決まっていないと知らせる範囲（直近の開催回数）。0 にすると知らせない */
   shiftOpenNoticeWeeks: intEnv('SHIFT_OPEN_NOTICE_WEEKS', 2),
+
+  // --- 予約した告知（決めた日時に 1 回だけ出す告知。features/notice/） ---
+  noticeStorePath: process.env.NOTICE_STORE_PATH || './state/notices.json',
+  /** 告知に添付する画像の置き場所（<告知の ID>.<拡張子>） */
+  noticeImagesDir: process.env.NOTICE_IMAGES_DIR || './state/notice-images',
 };
 
 export function ltForumChannelId(isProd: boolean): string {

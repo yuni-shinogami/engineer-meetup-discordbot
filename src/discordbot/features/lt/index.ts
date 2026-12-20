@@ -39,3 +39,7 @@ export {
 export {
   fetchLtForum,
 } from './forum';
+
+// --- X の文字数の数え方（予約した告知が、X に出す文面の長さを確かめるのに使う） ---
+
+export { weightedLength, X_MAX_WEIGHT } from './announce-text';
