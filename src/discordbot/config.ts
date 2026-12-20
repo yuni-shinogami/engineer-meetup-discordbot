@@ -136,6 +136,20 @@ export const config = {
   // --- インスタンスの待機列の記録（features/instance/queue-recorder.ts） ---
   /** 1 分ごとの待機列と人数の記録（<作った日>-<インスタンス ID>.jsonl）の置き場所。engineer-meetup-analytics が取り込む */
   queueDir: process.env.QUEUE_DIR || './state/queue',
+
+  // --- スタッフのシフト（その開催日の主催の担当。features/shift/） ---
+  /**
+   * スタッフのロール。このロールを持つ人がシフトに入れる。スタッフが増えたり減ったりしたら、Discord でロールを付け外しする。
+   * 未設定なら、運営ロール（OPERATOR_ROLE_ID）の人をスタッフとして扱う。
+   */
+  staffRoleId: process.env.STAFF_ROLE_ID || '',
+  /** シフトの知らせ（空いている日・担当へのリマインド）を送るチャンネル。未設定なら運営チャンネル。 */
+  shiftChannelId: process.env.SHIFT_CHANNEL_ID || '',
+  shiftStorePath: process.env.SHIFT_STORE_PATH || './state/shifts.json',
+  /** シフト表に並べる開催回数（直近から） */
+  shiftWeeks: intEnv('SHIFT_WEEKS', 6),
+  /** 担当が決まっていないと知らせる範囲（直近の開催回数）。0 にすると知らせない */
+  shiftOpenNoticeWeeks: intEnv('SHIFT_OPEN_NOTICE_WEEKS', 2),
 };
 
 export function ltForumChannelId(isProd: boolean): string {

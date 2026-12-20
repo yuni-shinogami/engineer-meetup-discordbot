@@ -8,6 +8,8 @@ import { liveStartButton } from '../live';
 import { isLtRecorderConfigured, ltRecordStartButton, pedestalButton, radioPrepButton, standbyButton } from '../lt-recorder';
 import { describeInvites, inviteMeButton } from '../vrc-invite';
 import { requireOperatorRole, formatError } from '../../../shared/interaction';
+import { formatDateKey } from '../../../shared/meetup-dates';
+import { shiftHostOn } from '../../shift/index';
 import {
   AuthError,
   createInstance,
@@ -38,6 +40,11 @@ export async function handleCreateInstanceCommand(interaction: ChatInputCommandI
   const extraInvites: InviteTarget[] = link
     ? [{ userId: link.vrcUserId, label: 'あなた' }]
     : [];
+  // 本番では、今日の主催の担当（シフト）にも招待を送る。作った本人が担当なら、上の招待で足りる
+  const shiftHost = isProd ? shiftHostOn(formatDateKey(new Date())) : null;
+  const otherHost = shiftHost && shiftHost !== interaction.user.id ? shiftHost : null;
+  const hostLink = otherHost ? vrcLinkStore.get(otherHost) : undefined;
+  if (hostLink) extraInvites.push({ userId: hostLink.vrcUserId, label: '今日の主催の担当' });
 
   try {
     const mode = isProd ? '🚀本番' : '🧪テスト';
@@ -65,6 +72,12 @@ export async function handleCreateInstanceCommand(interaction: ChatInputCommandI
       lines.push(
         'ℹ️ VRChat アカウントが未登録のため、あなたへの招待はスキップしました。',
         '`/vrc-link set` にプロフィールURLを貼って登録すると、次回から自動で招待が飛びます。',
+      );
+    }
+    if (otherHost && !hostLink) {
+      lines.push(
+        `ℹ️ 今日の主催の担当 <@${otherHost}> さんは VRChat アカウントが未登録のため、招待をスキップしました`
+        + '（本人が `/vrc-link set` で登録すると、次回から招待が飛びます）。',
       );
     }
 

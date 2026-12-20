@@ -11,7 +11,7 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 
 | 分類 | 場所 | 中身 |
 | :--- | :--- | :--- |
-| 機能 | `features/<機能>/` | `lt`（LT）・`calendar`（イベント登録）・`slides`（司会進行スライド）・`meetup`（開催確認と告知）・`instance`（VRChat の操作と録画）・`activity`（活動の集計）・`admin`（運営向けの確認） |
+| 機能 | `features/<機能>/` | `lt`（LT）・`calendar`（イベント登録）・`slides`（司会進行スライド）・`meetup`（開催確認と告知）・`instance`（VRChat の操作と録画）・`activity`（活動の集計）・`shift`（スタッフのシフト）・`admin`（運営向けの確認） |
 | 共通の部品 | `shared/` | どの機能からも使うもの |
 | 土台 | `config.ts`・`storage.ts`・`interactions.ts` | 設定・週の状態・customId とコマンドの振り分け |
 | 入口 | `index.ts`・`register-commands.ts`・`scheduler.ts` | 起動して機能を登録する・スラッシュコマンドを Discord に登録する・cron |
@@ -35,6 +35,7 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 | 告知画像 | `/generate-lt-image`・LT の素材がそろったとき | `features/lt/commands/generate-lt-image.ts`・`features/lt/announce-image.ts`・`src/image-gen/` |
 | 司会進行スライド | `/slides`・開催確認の YES | `features/slides/`・`src/canva/`・`src/video/` |
 | 活動の集計 | Discord のイベント（メッセージ・リアクション・VC・参加と退出）・`npm run activity:backfill` | `features/activity/` |
+| スタッフのシフト | `/shift`・シフト表の日付のボタン・月曜 12:05 と毎日 20:00・18:00（cron） | `features/shift/`（`commands/shift.ts`・`shift.ts`・`reminders.ts`・`store.ts`）。cron の時刻は `features/shift/schedules.ts`。`/create-instance` がその日の担当を招待に使う |
 | 状態の確認 | `/status`・`/check-permissions` | `features/admin/` |
 | （共通の部品） | どの機能からも使う | `shared/interaction.ts`（運営ロールの確認・エラーの返信）・`shared/x-post-url.ts`（ツイートの URL）・`shared/meetup-dates.ts`（開催日の算出と日付の書式） |
 
@@ -47,7 +48,7 @@ Bot が何かを始めるきっかけは、すべて各機能の `BotFeature`（
 | スラッシュコマンド | `BotFeature` の `commands` |
 | ボタン・モーダル・セレクト | `BotFeature` の `buttons`・`modals`・`selects`（キーは customId の先頭） |
 | 起動時の処理 | `BotFeature` の `onReady`（活動の集計を始める、LT フォーラムを確かめる など） |
-| 定期実行 | cron の時刻は `features/meetup/schedules.ts`。`scheduler.ts` が登録し、`features/meetup` の `triggerConfirmMeetup`・`triggerPreAnnounce` を呼ぶ |
+| 定期実行 | cron の時刻は `features/meetup/schedules.ts` と `features/shift/schedules.ts`。`scheduler.ts` が登録し、`features/meetup` の `triggerConfirmMeetup`・`triggerPreAnnounce` と、`features/shift` の `triggerShiftOpenNotice`・`triggerShiftReminder` を呼ぶ |
 
 入口の `index.ts` は `FEATURES`（機能の `BotFeature` の一覧）を、`register-commands.ts` で Discord に登録し、`registerFeature`（`interactions.ts`）で振り分け先として登録します。
 スラッシュコマンドは `dispatchCommand`、ボタン・モーダル・セレクトは `dispatchButton` などで、登録した機能に振り分けます。
@@ -94,7 +95,7 @@ src/
     index.ts        エントリーポイント。FEATURES（各機能の BotFeature）を登録する
     register-commands.ts  各機能のスラッシュコマンドを Discord に登録する
     config.ts        環境変数の読み込み
-    scheduler.ts      定期実行の登録（時刻は features/meetup/schedules.ts、処理は features/meetup/weekly.ts）
+    scheduler.ts      定期実行の登録（時刻は features/meetup/schedules.ts と features/shift/schedules.ts、処理は features/meetup/weekly.ts と features/shift/reminders.ts）
     storage.ts        週次状態の永続化（state/storage.json）
     interactions.ts   BotFeature の型と、スラッシュコマンド・customId（ボタン・モーダル・セレクト）の振り分け
     features/         機能ごとのフォルダー。外からは各機能の index.ts だけを使う（docs/ARCHITECTURE.md）
@@ -130,6 +131,11 @@ src/
         collector.ts    Discord のイベントと VC の見回りから集計を記録する
         store.ts        日別集計の足し込みと書き出し（state/activity/YYYY-MM-DD.json・users.json）
         backfill.ts     過去のメッセージ履歴からメッセージの集計を作り直す（npm run activity:backfill）
+      shift/          スタッフのシフト（その開催日の主催の担当）と /shift
+        shift.ts        スタッフかどうか（ロール）・シフト表のメッセージ・その日の担当
+        store.ts        シフトの永続化（state/shifts.json、原子的書き込み）
+        reminders.ts    空いている日の知らせと、担当への前日・当日のリマインド
+        schedules.ts    シフトの知らせの時刻（cron 式。SHIFT_OPEN_CRON・SHIFT_EVE_CRON・SHIFT_DAY_CRON で変えられる）
       admin/          運営向けの確認（/status・/check-permissions）
         next-run.ts     cron 式から次に動く時刻を出す（/status に表示する）
     shared/
