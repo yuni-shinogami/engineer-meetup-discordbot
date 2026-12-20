@@ -10,12 +10,13 @@ export const NOTICE_TARGET_LABELS: Record<NoticeTarget, string> = {
 
 /**
  * 予約した告知の状態。
- * scheduled=予約中 / posting=投稿の途中 / done=すべての出し先に出した / failed=出せなかった出し先がある /
+ * draft=下書き（まだ予約していない。日時や出し先が決まっていなくてもよい） / scheduled=予約中 / posting=投稿の途中 / done=すべての出し先に出した / failed=出せなかった出し先がある /
  * missed=時刻を大きく過ぎたので出さなかった / cancelled=取り消した
  */
-export type NoticeStatus = 'scheduled' | 'posting' | 'done' | 'failed' | 'missed' | 'cancelled';
+export type NoticeStatus = 'draft' | 'scheduled' | 'posting' | 'done' | 'failed' | 'missed' | 'cancelled';
 
 export const NOTICE_STATUS_LABELS: Record<NoticeStatus, string> = {
+  draft: '📝 下書き',
   scheduled: '🕒 予約中',
   posting: '⏳ 投稿の途中',
   done: '✅ 投稿済み',
@@ -36,8 +37,8 @@ export interface Notice {
   id: string;
   /** 本番に出すか。false ならテスト用のアカウント・チャンネル・グループに出す */
   isProd: boolean;
-  /** 出す日時（ISO 形式） */
-  at: string;
+  /** 出す日時（ISO 形式）。下書きでは、まだ決めていなければ null */
+  at: string | null;
   /** 本文。Discord に出す。X 用・VRChat グループ用の本文が無ければ、そこにも出す */
   text: string;
   /** X 用の本文。X は文字数の上限が短いので、分けて書けるようにしている */

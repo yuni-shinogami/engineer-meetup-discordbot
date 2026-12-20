@@ -104,3 +104,12 @@ describe('前に予約したレコード', () => {
     expect(open().get('aaaaaa')?.vrchatText).toBeNull();
   });
 });
+
+describe('下書き', () => {
+  it('下書きとして残すと、予約中にはならない。日時が未定の下書きは一覧の先頭に並ぶ', () => {
+    store.add('bbbbbb', input('2026-12-25T11:00:00.000Z'));
+    store.add('aaaaaa', { ...input(''), at: null }, 'draft');
+    expect(open().get('aaaaaa')).toMatchObject({ status: 'draft', at: null });
+    expect(store.list().map(notice => notice.id)).toEqual(['aaaaaa', 'bbbbbb']);
+  });
+});

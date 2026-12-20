@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => {
   return {
     notices,
     store: {
-      list: () => [...notices.values()].sort((a, b) => a.at.localeCompare(b.at)),
+      list: () => [...notices.values()].sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '')),
       get: (id: string) => notices.get(id),
       update: (id: string, patch: Partial<Notice>) => {
         const updated = { ...notices.get(id)!, ...patch };
@@ -278,5 +278,17 @@ describe('出し先ごとに文面を分ける', () => {
     expect(mocks.postTweet).toHaveBeenCalledWith('X の本文', true);
     expect((c.send.mock.calls[0]![0] as { content: string }).content).toBe('<@&role-announce>\nDiscord の本文');
     expect(mocks.postGroup).toHaveBeenCalledWith(expect.objectContaining({ title: 'VRChat の本文', body: 'VRChat の本文\n2 行目' }));
+  });
+});
+
+describe('下書き', () => {
+  it('日時を過ぎていても、見回りは下書きを出さない', async () => {
+    notice({ targets: ['x'], status: 'draft' });
+    notice({ id: 'bbbbbb', targets: ['x'], status: 'draft', at: null });
+    const c = client();
+    expect(await runDueNotices(c.client, new Date(2027, 0, 1))).toBe(0);
+    expect(await postNotice(c.client, 'aaaaaa')).toBeNull();
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('draft');
   });
 });

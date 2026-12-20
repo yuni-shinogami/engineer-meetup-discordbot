@@ -43,6 +43,11 @@ export function formatWhen(date: Date): string {
   return `${formatMeetupDate(formatDateKey(date))} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** 告知の日時の見せ方。下書きでまだ決めていなければ「日時未定」。 */
+export function whenLabel(at: string | null): string {
+  return at ? formatWhen(new Date(at)) : '日時未定';
+}
+
 /** 日時を、入力し直せる「2026-12-25 20:00」形式にする（日時を変えるモーダルの初期値）。 */
 export function formatWhenInput(date: Date): string {
   return `${formatDateKey(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;

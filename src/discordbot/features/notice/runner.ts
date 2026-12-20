@@ -33,7 +33,8 @@ async function report(client: Client, notice: Notice, heading: string, lines: st
 export async function runDueNotices(client: Client, now: Date = new Date()): Promise<number> {
   let handled = 0;
   for (const notice of noticeStore.list()) {
-    if (notice.status !== 'scheduled') continue;
+    // 下書きは予約していないので、日時を過ぎても出さない
+    if (notice.status !== 'scheduled' || !notice.at) continue;
     const late = now.getTime() - new Date(notice.at).getTime();
     if (late < 0) continue;
     handled++;

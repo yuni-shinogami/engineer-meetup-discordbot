@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { buildCustomId } from '../../interactions';
-import { formatWhen, vrchatTitleOf } from './notice';
+import { vrchatTitleOf, whenLabel } from './notice';
 import { Notice, NOTICE_STATUS_LABELS, NOTICE_TARGET_LABELS, NOTICE_TARGETS } from './types';
 
 /*
@@ -43,7 +43,7 @@ function resultLines(notice: Notice): string[] {
 export function noticeLine(notice: Notice): string {
   const head = notice.text.split('\n')[0]!.slice(0, 30);
   const targets = NOTICE_TARGETS.filter(target => notice.targets.includes(target)).map(target => NOTICE_TARGET_LABELS[target]).join('・');
-  return `・\`${notice.id}\` ${formatWhen(new Date(notice.at))}${notice.isProd ? '' : '（テスト）'}　${targets}　${NOTICE_STATUS_LABELS[notice.status]}　${head}`;
+  return `・\`${notice.id}\` ${whenLabel(notice.at)}${notice.isProd ? '' : '（テスト）'}　${targets}　${NOTICE_STATUS_LABELS[notice.status]}　${head}`;
 }
 
 /** 予約した告知の内容の確認と、状態に合ったボタン。メッセージの返信・編集にそのまま渡せる。 */
@@ -51,10 +51,11 @@ export function noticeView(notice: Notice) {
   const lines = [
     `📣 **予約した告知** \`${notice.id}\`（${notice.isProd ? '🚀本番' : '🧪テスト'}）`,
     `状態: ${NOTICE_STATUS_LABELS[notice.status]}`,
-    `日時: ${formatWhen(new Date(notice.at))}`,
+    `日時: ${whenLabel(notice.at)}`,
     `出し先: ${targetLine(notice)}`,
     `画像: ${notice.imagePath ? 'あり（X と Discord に付けます）' : 'なし'}`,
     ...resultLines(notice),
+    ...(notice.status === 'draft' ? ['下書きは、管理画面で続きを書いて予約します。'] : []),
     '',
     '**本文**',
     quote(notice.text),

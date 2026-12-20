@@ -3,7 +3,7 @@ import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import path from 'path';
 import { Client } from 'discord.js';
 import { config } from '../../config';
-import { contentProblems, formatWhen, formatWhenInput, NOTICE_TEXT_MAX, parseWhen, VRCHAT_TITLE_MAX } from './notice';
+import { contentProblems, formatWhen, formatWhenInput, NOTICE_TEXT_MAX, parseWhen, VRCHAT_TITLE_MAX, whenLabel } from './notice';
 import { postNotice, postNoticeTest } from './post';
 import { NOTICE_IMAGE_MAX_BYTES, NoticeImageError, noticeStore } from './store';
 import { Notice, NOTICE_TARGETS, NoticeTarget } from './types';
@@ -60,13 +60,13 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 
 /** 画面に渡す形。サーバーのファイルのパスは出さず、日時は入力欄にそのまま入る形も付ける。 */
 function toJson(notice: Notice) {
-  const at = new Date(notice.at);
   const { imagePath, ...rest } = notice;
   return {
     ...rest,
     hasImage: Boolean(imagePath && fs.existsSync(imagePath)),
-    atLocal: formatWhenInput(at).replace(' ', 'T'),
-    atLabel: formatWhen(at),
+    // 日時が未定の下書きは、入力欄を空にする
+    atLocal: notice.at ? formatWhenInput(new Date(notice.at)).replace(' ', 'T') : '',
+    atLabel: whenLabel(notice.at),
   };
 }
 
@@ -99,6 +99,24 @@ function readFields(body: Record<string, unknown>, now: Date) {
   return { ...fields, at: at!.toISOString() };
 }
 
+/** 下書きに入れられる文面の長さ。書きかけを断らないよう、予約のときの上限より長くしておく。 */
+const DRAFT_TEXT_MAX = 5000;
+
+/**
+ * 下書きとして残す内容。書きかけを残すためのものなので、日時や出し先が決まっていなくても、
+ * X の上限を超えていても受け付ける（予約するときに確かめる）。
+ */
+function readDraft(body: Record<string, unknown>, now: Date) {
+  const fields = readContent(body);
+  const bodies = [fields.text, fields.xText ?? '', fields.vrchatText ?? ''];
+  if (bodies.every(value => value === '')) throw new BadRequest('下書きに残す文面がありません。');
+  if (bodies.some(value => value.length > DRAFT_TEXT_MAX)) throw new BadRequest(`文面が長すぎます。${DRAFT_TEXT_MAX} 文字以下にしてください。`);
+  const whenText = text(body['at']);
+  const at = whenText ? parseWhen(whenText.replace('T', ' '), now) : null;
+  if (whenText && !at) throw new BadRequest('日時を読めませんでした。');
+  return { ...fields, at: at ? at.toISOString() : null };
+}
+
 /** data URL（data:image/png;base64,…）の画像を保存して、パスを返す。 */
 function saveDataUrl(id: string, dataUrl: unknown): string {
   const match = typeof dataUrl === 'string' ? /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl) : null;
@@ -111,10 +129,13 @@ function saveDataUrl(id: string, dataUrl: unknown): string {
   }
 }
 
-function scheduledOrThrow(id: string): Notice {
+/** 変えられる告知（予約中か下書き）を取り出す。 */
+function editableOrThrow(id: string): Notice {
   const notice = noticeStore.get(id);
   if (!notice) throw new BadRequest('この告知は見つかりません。');
-  if (notice.status !== 'scheduled') throw new BadRequest('この告知は、もう予約中ではないので変えられません。画面を読み直してください。');
+  if (notice.status !== 'scheduled' && notice.status !== 'draft') {
+    throw new BadRequest('この告知は、もう予約中でも下書きでもないので変えられません。画面を読み直してください。');
+  }
   return notice;
 }
 
@@ -180,29 +201,34 @@ async function route(client: Client, req: IncomingMessage, res: ServerResponse, 
 
   if (method === 'POST' && !id) {
     const body = await readJson(req);
-    const fields = readFields(body, new Date());
+    // draft: true なら、予約せずに下書きとして残す
+    const draft = body['draft'] === true;
+    const fields = draft ? readDraft(body, new Date()) : readFields(body, new Date());
     const newId = noticeStore.newId();
     const imagePath = body['image'] ? saveDataUrl(newId, body['image']) : null;
     // 結果は運営チャンネルに知らせる（channelId が空なら runner が運営チャンネルに送る）
-    send(res, 200, { notice: toJson(noticeStore.add(newId, { ...fields, imagePath, createdBy: login, channelId: '' })) });
+    const input = { ...fields, imagePath, createdBy: login, channelId: '' };
+    send(res, 200, { notice: toJson(noticeStore.add(newId, input, draft ? 'draft' : 'scheduled')) });
     return;
   }
   if (method === 'PUT' && id && !action) {
     const body = await readJson(req);
-    const current = scheduledOrThrow(id);
-    const fields = readFields(body, new Date());
+    const current = editableOrThrow(id);
+    // draft: true なら下書きにする（予約中の告知は予約から外れる）。false なら予約する（下書きはここで予約になる）
+    const draft = body['draft'] === true;
+    const fields = draft ? readDraft(body, new Date()) : readFields(body, new Date());
     // image: 文字列なら差し替え、null なら外す、無ければそのまま
     let imagePath = current.imagePath;
     if (typeof body['image'] === 'string') imagePath = saveDataUrl(id, body['image']);
     else if (body['image'] === null) imagePath = null;
     // 読んでから書くまでの間に見回りが出し始めていたら、変えない
-    scheduledOrThrow(id);
-    send(res, 200, { notice: toJson(noticeStore.update(id, { ...fields, imagePath })) });
+    editableOrThrow(id);
+    send(res, 200, { notice: toJson(noticeStore.update(id, { ...fields, imagePath, status: draft ? 'draft' : 'scheduled' })) });
     return;
   }
   if (method === 'POST' && id && action === 'cancel') {
     const notice = noticeStore.get(id);
-    if (!notice || !['scheduled', 'failed', 'missed'].includes(notice.status)) throw new BadRequest('この告知は取り消せません。画面を読み直してください。');
+    if (!notice || !['draft', 'scheduled', 'failed', 'missed'].includes(notice.status)) throw new BadRequest('この告知は取り消せません。画面を読み直してください。');
     send(res, 200, { notice: toJson(noticeStore.update(id, { status: 'cancelled' })) });
     return;
   }

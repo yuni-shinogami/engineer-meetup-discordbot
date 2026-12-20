@@ -63,14 +63,14 @@ const inFlight = new Set<string>();
 /**
  * まだ出していない出し先に投稿し、結果の行（運営への報告）を返す。
  * 出し先ごとに控えを書くので、途中で止まっても、出せた分はもう出さない。
- * 取り消された告知・ほかで投稿中の告知には何もせず、null を返す。
+ * 取り消された告知・下書き・ほかで投稿中の告知には何もせず、null を返す。
  */
 export async function postNotice(client: Client, id: string): Promise<{ notice: Notice; lines: string[] } | null> {
   if (inFlight.has(id)) return null;
   inFlight.add(id);
   try {
     let notice = noticeStore.get(id);
-    if (!notice || notice.status === 'cancelled' || notice.status === 'done') return null;
+    if (!notice || notice.status === 'cancelled' || notice.status === 'done' || notice.status === 'draft') return null;
     notice = noticeStore.update(id, { status: 'posting' });
 
     const post: Record<NoticeTarget, () => Promise<string>> = {
