@@ -155,6 +155,15 @@ export const config = {
   noticeStorePath: process.env.NOTICE_STORE_PATH || './state/notices.json',
   /** 告知に添付する画像の置き場所（<告知の ID>.<拡張子>） */
   noticeImagesDir: process.env.NOTICE_IMAGES_DIR || './state/notice-images',
+  /**
+   * 管理画面（Web）を待ち受けるポート。0（未設定）なら起動しない。127.0.0.1 だけに待ち受け、
+   * 外へは `tailscale serve` で tailnet の中だけに出す（features/notice/web.ts）。
+   */
+  noticeWebPort: intEnv('NOTICE_WEB_PORT', 0),
+  /** 管理画面を使ってよい人の、tailnet のログイン名（カンマ区切り）。空なら管理画面は起動しない。 */
+  noticeWebAllowedLogins: process.env.NOTICE_WEB_ALLOWED_LOGINS || '',
+  /** 管理画面の URL。/notice list で案内する。 */
+  noticeWebUrl: process.env.NOTICE_WEB_URL || '',
 };
 
 export function ltForumChannelId(isProd: boolean): string {

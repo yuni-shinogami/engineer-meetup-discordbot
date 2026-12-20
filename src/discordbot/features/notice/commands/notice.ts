@@ -9,6 +9,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
 } from 'discord.js';
+import { config } from '../../../config';
 import { buildCustomId } from '../../../interactions';
 import { formatError, requireOperatorRole } from '../../../shared/interaction';
 import { contentProblems, formatWhen, formatWhenInput, NOTICE_TEXT_MAX, parseWhen, VRCHAT_TITLE_MAX } from '../notice';
@@ -133,10 +134,11 @@ async function handleAdd(interaction: ChatInputCommandInteraction) {
 
 async function handleList(interaction: ChatInputCommandInteraction) {
   const open = noticeStore.list().filter(notice => ['scheduled', 'posting', 'failed', 'missed'].includes(notice.status));
+  const web = config.noticeWebUrl ? [`管理画面（予約・一覧・編集）: ${config.noticeWebUrl}`] : [];
   await interaction.reply({
-    content: open.length
-      ? ['📣 **予約している告知**', ...open.map(noticeLine), '', '内容を見る・直す・取り消すときは `/notice show id:<ID>`'].join('\n')
-      : 'ℹ️ 予約している告知はありません。`/notice add` で予約できます。',
+    content: (open.length
+      ? ['📣 **予約している告知**', ...open.map(noticeLine), '', '内容を見る・直す・取り消すときは `/notice show id:<ID>`', ...web]
+      : ['ℹ️ 予約している告知はありません。`/notice add` で予約できます。', ...web]).join('\n'),
     allowedMentions: { parse: [] },
   });
 }

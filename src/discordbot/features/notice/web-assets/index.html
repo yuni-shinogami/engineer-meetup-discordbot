@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>告知の予約</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --text: #1f2328; --muted: #656d76; --line: #d8dee4;
+  --accent: #0969da; --accent-text: #ffffff; --soft: #0969da14; --warn: #9a6700; --warn-bg: #fff8c5;
+  --danger: #cf222e; --ok: #1a7f37; --prod: #bc4c00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --card: #161b22; --text: #e6edf3; --muted: #8d96a0; --line: #30363d;
+    --accent: #2f81f7; --accent-text: #ffffff; --soft: #2f81f722; --warn: #d29922; --warn-bg: #3a2f0b;
+    --danger: #f85149; --ok: #3fb950; --prod: #f0883e;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; line-height: 1.6; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 1.15rem; margin: 0; }
+header .me { color: var(--muted); font-size: .8rem; margin-left: auto; }
+main { max-width: 1440px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+main.editing { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); }
+@media (max-width: 860px) { main.editing { grid-template-columns: minmax(0, 1fr); } main.editing #list { display: none; } }
+h2 { font-size: .9rem; color: var(--muted); font-weight: 600; margin: 16px 0 6px; }
+h2:first-child { margin-top: 0; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.item { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; margin-bottom: 8px; }
+.item:hover, .item.here { border-color: var(--accent); }
+.item.here { background: var(--soft); }
+.item .when { font-weight: 600; }
+.item .head { color: var(--muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badges { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
+.badge { font-size: .72rem; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge.test { color: var(--warn); border-color: var(--warn); }
+.badge.prod { color: var(--prod); border-color: var(--prod); }
+.badge.bad { color: var(--danger); border-color: var(--danger); }
+.badge.good { color: var(--ok); border-color: var(--ok); }
+.empty { color: var(--muted); font-size: .9rem; }
+button { font: inherit; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+label { display: block; font-size: .85rem; color: var(--muted); margin: 12px 0 4px; }
+input[type="datetime-local"], input[type="text"], textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+textarea { min-height: 12em; resize: vertical; }
+textarea#x-text { min-height: 5em; }
+.row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: .95rem; color: var(--text); margin: 0; }
+.count { font-size: .8rem; color: var(--muted); text-align: right; }
+.count.over { color: var(--danger); font-weight: 600; }
+.hint { font-size: .8rem; color: var(--muted); margin: 2px 0 0; }
+.prod-note { color: var(--prod); font-size: .85rem; }
+.error { background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 6px; padding: 8px 12px; margin: 12px 0; white-space: pre-wrap; }
+.drop { border: 1px dashed var(--line); border-radius: 6px; padding: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.drop.over { border-color: var(--accent); background: var(--soft); }
+.drop img { max-height: 90px; max-width: 160px; border-radius: 4px; }
+.columns { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 1100px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+.preview { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: var(--bg); }
+.preview .to { font-size: .78rem; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+.preview .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.preview .title { font-weight: 600; }
+.preview .mention { color: var(--accent); }
+.preview img { display: block; max-width: 100%; max-height: 220px; border-radius: 6px; margin-top: 8px; }
+.results { font-size: .9rem; margin: 8px 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.actions .spacer { flex: 1; }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px; font-size: .9rem; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>告知の予約</h1>
+  <button class="primary" id="new">＋ 新しい告知</button>
+  <span class="me" id="me"></span>
+</header>
+<main id="main">
+  <section id="list"></section>
+  <section id="editor" class="card" hidden>
+    <div class="columns">
+      <div>
+        <div class="badges" id="state"></div>
+        <ul class="results" id="results"></ul>
+
+        <label for="at">出す日時（日本時間）</label>
+        <input type="datetime-local" id="at">
+
+        <label>出し先</label>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="t-x"> X</label>
+          <label class="check"><input type="checkbox" id="t-discord"> Discord のお知らせ</label>
+          <label class="check"><input type="checkbox" id="t-vrchat"> VRChat グループ</label>
+        </div>
+
+        <label>出す場所</label>
+        <div class="row">
+          <label class="check"><input type="radio" name="mode" id="m-prod"> 本番</label>
+          <label class="check"><input type="radio" name="mode" id="m-test"> テスト（テスト用のアカウント・チャンネル・グループ）</label>
+        </div>
+
+        <label for="text">本文（Discord・VRChat グループ。X 用の本文が空なら X にも）</label>
+        <textarea id="text"></textarea>
+        <div class="count" id="text-count"></div>
+
+        <div id="x-box">
+          <label for="x-text">X 用の本文（空なら本文と同じ）</label>
+          <textarea id="x-text"></textarea>
+          <div class="count" id="x-count"></div>
+        </div>
+
+        <div id="vrchat-box">
+          <label for="vrchat-title">VRChat グループのタイトル（空なら本文の 1 行目）</label>
+          <input type="text" id="vrchat-title">
+          <div class="count" id="title-count"></div>
+        </div>
+
+        <label>通知</label>
+        <div class="row">
+          <label class="check" id="mention-box"><input type="checkbox" id="mention"> Discord でお知らせのロールにメンションする</label>
+          <label class="check" id="notify-box"><input type="checkbox" id="vrchat-notify"> VRChat グループのメンバーに通知する</label>
+        </div>
+
+        <label>画像（X と Discord に付きます。PNG・JPEG・WebP・GIF、5MB まで）</label>
+        <div class="drop" id="drop">
+          <img id="thumb" alt="" hidden>
+          <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif">
+          <button type="button" id="image-remove" hidden>画像を外す</button>
+        </div>
+        <p class="hint">ここに画像をドラッグしても付けられます。</p>
+      </div>
+
+      <div>
+        <label style="margin-top:0">出たときの見え方</label>
+        <div id="previews"></div>
+        <p class="prod-note" id="prod-note"></p>
+      </div>
+    </div>
+
+    <div class="error" id="error" hidden></div>
+    <div class="actions">
+      <button class="primary" id="save"></button>
+      <button id="run" hidden>▶ 残りを今すぐ出す</button>
+      <button id="copy" hidden>複製して新しく作る</button>
+      <span class="spacer"></span>
+      <button class="danger" id="cancel" hidden>予約を取り消す</button>
+      <button id="close">閉じる</button>
+    </div>
+  </section>
+</main>
+<div id="toast" hidden></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const TARGETS = [['x', 'X'], ['discord', 'Discord のお知らせ'], ['vrchat', 'VRChat グループ']];
+const STATUS = {
+  scheduled: ['予約中', ''], posting: ['投稿の途中', 'bad'], done: ['投稿済み', 'good'],
+  failed: ['出せなかった出し先があります', 'bad'], missed: ['時刻を過ぎたので出していません', 'bad'], cancelled: ['取り消し済み', ''],
+};
+// X の文字数の数え方（Bot の weightedLength と同じ）。ラテン文字などは 1、日本語などは 2
+const weight = text => [...text].reduce((n, ch) => n + (ch.codePointAt(0) <= 4351 ? 1 : 2), 0);
+
+let notices = [], limits = { xWeight: 280, text: 1800, vrchatTitle: 64, imageBytes: 5 * 1024 * 1024 };
+// 開いている告知。null は閉じている、{ id: null } は新しい告知
+let current = null;
+// 画像。keep はそのまま、none は付けない（外す）、new は選び直した画像（dataUrl）
+let image = { mode: 'none', dataUrl: null };
+let cancelArmed = false;
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? { 'X-Notice-Web': '1' } : { 'Content-Type': 'application/json', 'X-Notice-Web': '1' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `失敗しました (${res.status})`);
+  return data;
+}
+
+function toast(message) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { $('toast').hidden = true; }, 3500);
+}
+
+function badges(n) {
+  const [label, cls] = STATUS[n.status];
+  return `<span class="badge ${cls}">${esc(label)}</span>`
+    + `<span class="badge ${n.isProd ? 'prod' : 'test'}">${n.isProd ? '本番' : 'テスト'}</span>`
+    + TARGETS.filter(([t]) => n.targets.includes(t)).map(([, l]) => `<span class="badge">${esc(l)}</span>`).join('')
+    + (n.hasImage ? '<span class="badge">画像</span>' : '');
+}
+
+function renderList() {
+  const item = n => `<button class="card item${current && current.id === n.id ? ' here' : ''}" data-id="${esc(n.id)}">
+    <div class="when">${esc(n.atLabel)}</div><div class="badges">${badges(n)}</div><div class="head">${esc(n.text.split('\n')[0])}</div></button>`;
+  const group = (title, rows, empty) => `<h2>${esc(title)}</h2>${rows.length ? rows.map(item).join('') : (empty ? `<p class="empty">${esc(empty)}</p>` : '')}`;
+  const attention = notices.filter(n => ['failed', 'missed', 'posting'].includes(n.status));
+  const scheduled = notices.filter(n => n.status === 'scheduled');
+  const past = notices.filter(n => ['done', 'cancelled'].includes(n.status)).reverse().slice(0, 30);
+  $('list').innerHTML = (attention.length ? group('確認が必要', attention) : '')
+    + group('予約中', scheduled, '予約している告知はありません。「＋ 新しい告知」から予約できます。')
+    + (past.length ? group('これまでの告知', past) : '');
+  for (const el of document.querySelectorAll('.item')) el.onclick = () => open(notices.find(n => n.id === el.dataset.id));
+}
+
+async function load() {
+  const data = await api('GET', 'api/notices');
+  notices = data.notices;
+  limits = data.limits;
+  $('me').textContent = data.me;
+  renderList();
+}
+
+// 新しい告知の日時の初期値。次の正時から 1 時間後
+function defaultAt() {
+  const d = new Date(Date.now() + 2 * 3600 * 1000);
+  d.setMinutes(0, 0, 0);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:00`;
+}
+
+function open(n) {
+  current = n || { id: null, status: 'scheduled', isProd: true, targets: ['x', 'discord', 'vrchat'], text: '', xText: null, vrchatTitle: null, mention: true, vrchatNotify: true, atLocal: defaultAt(), results: {}, hasImage: false };
+  image = { mode: current.hasImage ? 'keep' : 'none', dataUrl: null };
+  cancelArmed = false;
+  $('at').value = current.atLocal;
+  for (const [t] of TARGETS) $(`t-${t}`).checked = current.targets.includes(t);
+  $('m-prod').checked = current.isProd;
+  $('m-test').checked = !current.isProd;
+  $('text').value = current.text;
+  $('x-text').value = current.xText || '';
+  $('vrchat-title').value = current.vrchatTitle || '';
+  $('mention').checked = current.mention;
+  $('vrchat-notify').checked = current.vrchatNotify;
+  $('file').value = '';
+  $('error').hidden = true;
+  $('main').classList.add('editing');
+  $('editor').hidden = false;
+  renderList();
+  refresh();
+  if (!current.id) $('text').focus();
+}
+
+function close() {
+  current = null;
+  $('editor').hidden = true;
+  $('main').classList.remove('editing');
+  renderList();
+}
+
+function form() {
+  return {
+    at: $('at').value,
+    targets: TARGETS.map(([t]) => t).filter(t => $(`t-${t}`).checked),
+    isProd: $('m-prod').checked,
+    text: $('text').value,
+    xText: $('x-text').value,
+    vrchatTitle: $('vrchat-title').value,
+    mention: $('mention').checked,
+    vrchatNotify: $('vrchat-notify').checked,
+  };
+}
+
+function imageSrc() {
+  if (image.mode === 'new') return image.dataUrl;
+  if (image.mode === 'keep' && current.id) return `api/notices/${current.id}/image`;
+  return null;
+}
+
+// 入力に合わせて、文字数・見え方・ボタンを描き直す
+function refresh() {
+  const f = form(), editable = current.status === 'scheduled';
+  const has = t => f.targets.includes(t);
+  for (const el of $('editor').querySelectorAll('input, textarea')) el.disabled = !editable;
+  $('x-box').hidden = !has('x');
+  $('vrchat-box').hidden = !has('vrchat');
+  $('mention-box').hidden = !has('discord');
+  $('notify-box').hidden = !has('vrchat');
+
+  const count = (el, n, max, unit) => { el.textContent = `${n} / ${max}${unit}`; el.classList.toggle('over', n > max); };
+  count($('text-count'), f.text.length, limits.text, ' 文字');
+  const xText = f.xText.trim() || f.text.trim();
+  count($('x-count'), weight(xText), limits.xWeight, '（日本語は 1 文字を 2 と数えます）');
+  const firstLine = (f.text.split('\n').find(l => l.trim()) || '').trim();
+  const title = f.vrchatTitle.trim() || (firstLine.length > limits.vrchatTitle ? firstLine.slice(0, limits.vrchatTitle - 1) + '…' : firstLine);
+  count($('title-count'), f.vrchatTitle.trim().length, limits.vrchatTitle, ' 文字');
+
+  const src = imageSrc();
+  $('thumb').hidden = !src;
+  if (src) $('thumb').src = src;
+  $('image-remove').hidden = !src || !editable;
+  $('file').hidden = !editable;
+
+  const img = src ? `<img src="${esc(src)}" alt="">` : '';
+  const none = '<span class="empty">（本文がまだありません）</span>';
+  const previews = [];
+  if (has('x')) previews.push(`<div class="preview"><div class="to">X</div><div class="body">${xText ? esc(xText) : none}</div>${img}</div>`);
+  if (has('discord')) previews.push(`<div class="preview"><div class="to">Discord のお知らせ</div><div class="body">${f.mention ? '<span class="mention">@お知らせのロール</span>\n' : ''}${f.text.trim() ? esc(f.text.trim()) : none}</div>${img}</div>`);
+  if (has('vrchat')) previews.push(`<div class="preview"><div class="to">VRChat グループ${f.vrchatNotify ? '（メンバーに通知）' : ''}</div><div class="title">${esc(title)}</div><div class="body">${f.text.trim() ? esc(f.text.trim()) : none}</div></div>`);
+  $('previews').innerHTML = previews.join('') || '<p class="empty">出し先を選ぶと、ここに見え方が出ます。</p>';
+  $('prod-note').textContent = !editable ? '' : f.isProd ? '本番のアカウント・チャンネル・グループに出ます。' : 'テスト用のアカウント・チャンネル・グループに出ます。本番には出ません。';
+
+  $('state').innerHTML = current.id ? badges(current) : '<span class="badge">新しい告知</span>';
+  $('results').innerHTML = TARGETS.filter(([t]) => current.results[t]).map(([t, l]) => {
+    const r = current.results[t];
+    return `<li>${r.ref ? '✅' : '❌'} ${esc(l)}: ${esc(r.ref || r.error || '失敗')}</li>`;
+  }).join('');
+
+  $('save').hidden = !editable;
+  $('save').textContent = current.id ? '変更を保存する' : 'この内容で予約する';
+  $('run').hidden = !['failed', 'missed'].includes(current.status);
+  $('copy').hidden = !current.id;
+  $('cancel').hidden = !current.id || !['scheduled', 'failed', 'missed'].includes(current.status);
+  $('cancel').textContent = cancelArmed ? 'もう一度押すと取り消します' : '予約を取り消す';
+}
+
+function showError(error) {
+  $('error').textContent = error.message || String(error);
+  $('error').hidden = false;
+}
+
+async function act(button, work) {
+  $('error').hidden = true;
+  button.disabled = true;
+  try { await work(); } catch (error) { showError(error); } finally { button.disabled = false; }
+}
+
+function pickImage(file) {
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return showError(new Error('PNG・JPEG・WebP・GIF の画像を選んでください。'));
+  if (file.size > limits.imageBytes) return showError(new Error('画像が大きすぎます。5MB 以下にしてください。'));
+  const reader = new FileReader();
+  reader.onload = () => { image = { mode: 'new', dataUrl: reader.result }; $('error').hidden = true; refresh(); };
+  reader.readAsDataURL(file);
+}
+
+$('new').onclick = () => open(null);
+$('close').onclick = close;
+$('editor').addEventListener('input', () => { cancelArmed = false; refresh(); });
+$('file').onchange = () => pickImage($('file').files[0]);
+$('image-remove').onclick = () => { image = { mode: 'none', dataUrl: null }; $('file').value = ''; refresh(); };
+for (const type of ['dragenter', 'dragover']) $('drop').addEventListener(type, e => { e.preventDefault(); $('drop').classList.add('over'); });
+for (const type of ['dragleave', 'drop']) $('drop').addEventListener(type, e => { e.preventDefault(); $('drop').classList.remove('over'); });
+$('drop').addEventListener('drop', e => { if (current && current.status === 'scheduled') pickImage(e.dataTransfer.files[0]); });
+
+$('save').onclick = () => act($('save'), async () => {
+  const body = form();
+  if (image.mode === 'new') body.image = image.dataUrl;
+  else if (image.mode === 'none') body.image = null;
+  const { notice } = current.id ? await api('PUT', `api/notices/${current.id}`, body) : await api('POST', 'api/notices', body);
+  await load();
+  toast(current.id ? '変更を保存しました。' : `予約しました。${notice.atLabel} に自動で出します。`);
+  open(notices.find(n => n.id === notice.id));
+});
+
+$('cancel').onclick = () => {
+  if (!cancelArmed) { cancelArmed = true; refresh(); return; }
+  act($('cancel'), async () => {
+    const { notice } = await api('POST', `api/notices/${current.id}/cancel`, {});
+    await load();
+    toast('予約を取り消しました。');
+    open(notices.find(n => n.id === notice.id));
+  });
+};
+
+$('run').onclick = () => act($('run'), async () => {
+  const { notice, lines } = await api('POST', `api/notices/${current.id}/run`, {});
+  await load();
+  toast(notice.status === 'done' ? '告知を出しました。' : '出せなかった出し先があります。');
+  open(notices.find(n => n.id === notice.id));
+  if (notice.status !== 'done') showError(new Error(lines.join('\n')));
+});
+
+// 複製は、文面と出し先を引き継いだ新しい告知を開く（日時と画像は選び直す）
+$('copy').onclick = () => {
+  const n = current;
+  open(null);
+  for (const [t] of TARGETS) $(`t-${t}`).checked = n.targets.includes(t);
+  $('m-prod').checked = n.isProd;
+  $('m-test').checked = !n.isProd;
+  $('text').value = n.text;
+  $('x-text').value = n.xText || '';
+  $('vrchat-title').value = n.vrchatTitle || '';
+  $('mention').checked = n.mention;
+  $('vrchat-notify').checked = n.vrchatNotify;
+  refresh();
+};
+
+// 閉じている間は、ほかで変わった予約（時刻が来て出たものなど）を取り込む
+setInterval(() => { if (!current && !document.hidden) load().catch(() => {}); }, 30000);
+load().catch(error => { $('list').innerHTML = `<p class="error">${esc(error.message)}</p>`; });
+</script>
+</body>
+</html>
