@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => {
   return {
     notices,
     store: {
-      list: () => [...notices.values()].sort((a, b) => a.at.localeCompare(b.at)),
+      list: () => [...notices.values()].sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '')),
       get: (id: string) => notices.get(id),
       update: (id: string, patch: Partial<Notice>) => {
         const updated = { ...notices.get(id)!, ...patch };
@@ -50,6 +50,7 @@ function notice(patch: Partial<Notice> = {}): Notice {
     text: '年末のお知らせ\n12/25 が年内最後の集会です',
     xText: null,
     vrchatTitle: null,
+    vrchatText: null,
     targets: ['x', 'discord', 'vrchat'],
     mention: true,
     vrchatNotify: true,
@@ -224,6 +225,7 @@ describe('テストで今すぐ出す', () => {
     text: '年末のお知らせ',
     xText: null,
     vrchatTitle: null,
+    vrchatText: null,
     mention: true,
     vrchatNotify: true,
     imagePath: null,
@@ -265,5 +267,28 @@ describe('テストで今すぐ出す', () => {
     const lines = await postNoticeTest(c.client, content, ['x', 'discord']);
     expect(lines[0]).toBe('❌ X（テスト）: 失敗 — X が落ちています');
     expect(lines[1]).toContain('✅ Discord のお知らせ（テスト）');
+  });
+});
+
+describe('出し先ごとに文面を分ける', () => {
+  it('X・Discord・VRChat グループに、それぞれの本文を出す', async () => {
+    notice({ text: 'Discord の本文', xText: 'X の本文', vrchatText: 'VRChat の本文\n2 行目' });
+    const c = client();
+    await postNotice(c.client, 'aaaaaa');
+    expect(mocks.postTweet).toHaveBeenCalledWith('X の本文', true);
+    expect((c.send.mock.calls[0]![0] as { content: string }).content).toBe('<@&role-announce>\nDiscord の本文');
+    expect(mocks.postGroup).toHaveBeenCalledWith(expect.objectContaining({ title: 'VRChat の本文', body: 'VRChat の本文\n2 行目' }));
+  });
+});
+
+describe('下書き', () => {
+  it('日時を過ぎていても、見回りは下書きを出さない', async () => {
+    notice({ targets: ['x'], status: 'draft' });
+    notice({ id: 'bbbbbb', targets: ['x'], status: 'draft', at: null });
+    const c = client();
+    expect(await runDueNotices(c.client, new Date(2027, 0, 1))).toBe(0);
+    expect(await postNotice(c.client, 'aaaaaa')).toBeNull();
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('draft');
   });
 });

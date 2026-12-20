@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => {
   return {
     notices,
     store: {
-      list: () => [...notices.values()].sort((a, b) => a.at.localeCompare(b.at)),
+      list: () => [...notices.values()].sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '')),
       get: (id: string) => notices.get(id),
       update: (id: string, patch: Partial<Notice>) => {
         const updated = { ...notices.get(id)!, ...patch };
@@ -104,6 +104,7 @@ function stored(patch: Partial<Notice> = {}): Notice {
       text: '本文',
       xText: null,
       vrchatTitle: null,
+      vrchatText: null,
       targets: ['x', 'discord'],
       mention: true,
       vrchatNotify: true,

@@ -9,15 +9,15 @@ const mocks = vi.hoisted(() => {
   return {
     notices,
     store: {
-      list: () => [...notices.values()].sort((a, b) => a.at.localeCompare(b.at)),
+      list: () => [...notices.values()].sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '')),
       get: (id: string) => notices.get(id),
       update: (id: string, patch: Partial<Notice>) => {
         const updated = { ...notices.get(id)!, ...patch };
         notices.set(id, updated);
         return updated;
       },
-      add: (id: string, input: NoticeInput) => {
-        const notice: Notice = { ...input, id, createdAt: 't', status: 'scheduled', results: {} };
+      add: (id: string, input: NoticeInput, status: 'scheduled' | 'draft' = 'scheduled') => {
+        const notice: Notice = { ...input, id, createdAt: 't', status, results: {} };
         notices.set(id, notice);
         return notice;
       },
@@ -72,6 +72,7 @@ function stored(patch: Partial<Notice> = {}): Notice {
     text: '本文',
     xText: null,
     vrchatTitle: null,
+    vrchatText: null,
     targets: ['x'],
     mention: true,
     vrchatNotify: true,
@@ -127,6 +128,7 @@ describe('予約する', () => {
       text: '年末のお知らせ',
       xText: null,
       vrchatTitle: null,
+      vrchatText: null,
       mention: true,
       vrchatNotify: false,
       imagePath: null,
@@ -239,5 +241,52 @@ describe('テストで今すぐ出す', () => {
     const res = await post('api/notices/test', valid({ targets: ['x'], text: 'あ'.repeat(141) }));
     expect(res.status).toBe(400);
     expect(mocks.postNoticeTest).not.toHaveBeenCalled();
+  });
+});
+
+describe('VRChat グループ用の本文', () => {
+  it('画面から送ると予約に入り、空なら入れない', async () => {
+    await post('api/notices', valid({ targets: ['vrchat'], vrchatText: 'VRChat の本文' }));
+    expect(mocks.notices.get('abc123')?.vrchatText).toBe('VRChat の本文');
+    await post('api/notices/abc123', valid({ targets: ['vrchat'], vrchatText: '  ' }), WRITE, 'PUT');
+    expect(mocks.notices.get('abc123')?.vrchatText).toBeNull();
+  });
+});
+
+describe('下書き', () => {
+  it('日時も出し先も決めずに、書きかけのまま残せる（X の上限を超えていてもよい）', async () => {
+    const res = await post('api/notices', valid({ draft: true, at: '', targets: [], text: 'あ'.repeat(200) }));
+    expect(res.status).toBe(200);
+    expect(mocks.notices.get('abc123')).toMatchObject({ status: 'draft', at: null, targets: [] });
+    expect((await res.json() as { notice: Record<string, unknown> }).notice).toMatchObject({ atLocal: '', atLabel: '日時未定' });
+  });
+
+  it('文面が何もない下書きは残さない', async () => {
+    const res = await post('api/notices', valid({ draft: true, text: '', xText: '', vrchatText: '' }));
+    expect(res.status).toBe(400);
+    expect(mocks.notices.size).toBe(0);
+  });
+
+  it('下書きを予約するときは、予約と同じ確かめをする', async () => {
+    stored({ status: 'draft', at: null });
+    const bad = await post('api/notices/abc123', valid({ at: '' }), WRITE, 'PUT');
+    expect(bad.status).toBe(400);
+    expect(mocks.notices.get('abc123')?.status).toBe('draft');
+
+    const ok = await post('api/notices/abc123', valid(), WRITE, 'PUT');
+    expect(ok.status).toBe(200);
+    expect(mocks.notices.get('abc123')).toMatchObject({ status: 'scheduled', at: new Date(2099, 11, 25, 20, 0).toISOString() });
+  });
+
+  it('予約中の告知を下書きに戻すと、予約から外れる', async () => {
+    stored();
+    await post('api/notices/abc123', valid({ draft: true }), WRITE, 'PUT');
+    expect(mocks.notices.get('abc123')?.status).toBe('draft');
+  });
+
+  it('下書きは捨てられる', async () => {
+    stored({ status: 'draft' });
+    expect((await post('api/notices/abc123/cancel', {})).status).toBe(200);
+    expect(mocks.notices.get('abc123')?.status).toBe('cancelled');
   });
 });

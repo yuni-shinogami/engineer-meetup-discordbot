@@ -4,7 +4,7 @@ import { postLtGroupAnnouncement } from '../../../vrchat/postLtAnnouncement';
 import { postTweet, postTweetWithImage } from '../../../x/xBot';
 import { config } from '../../config';
 import { xPostUrl } from '../../shared/x-post-url';
-import { vrchatTitleOf, xTextOf } from './notice';
+import { vrchatTextOf, vrchatTitleOf, xTextOf } from './notice';
 import { noticeStore } from './store';
 import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './types';
 
@@ -14,7 +14,7 @@ import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './ty
  */
 
 /** 投稿に使う中身。予約したレコードのほか、まだ保存していない入力中の内容も渡せる。 */
-export type NoticeContent = Pick<Notice, 'isProd' | 'text' | 'xText' | 'vrchatTitle' | 'mention' | 'vrchatNotify' | 'imagePath'>;
+export type NoticeContent = Pick<Notice, 'isProd' | 'text' | 'xText' | 'vrchatText' | 'vrchatTitle' | 'mention' | 'vrchatNotify' | 'imagePath'>;
 
 function imageOf(notice: NoticeContent): string | null {
   return notice.imagePath && fs.existsSync(notice.imagePath) ? notice.imagePath : null;
@@ -51,7 +51,7 @@ async function postToVrchat(notice: NoticeContent): Promise<string> {
   const id = await postLtGroupAnnouncement({
     isProd: notice.isProd,
     title: vrchatTitleOf(notice),
-    body: notice.text,
+    body: vrchatTextOf(notice),
     sendNotification: notice.vrchatNotify,
   });
   return id || '投稿済み';
@@ -63,14 +63,14 @@ const inFlight = new Set<string>();
 /**
  * まだ出していない出し先に投稿し、結果の行（運営への報告）を返す。
  * 出し先ごとに控えを書くので、途中で止まっても、出せた分はもう出さない。
- * 取り消された告知・ほかで投稿中の告知には何もせず、null を返す。
+ * 取り消された告知・下書き・ほかで投稿中の告知には何もせず、null を返す。
  */
 export async function postNotice(client: Client, id: string): Promise<{ notice: Notice; lines: string[] } | null> {
   if (inFlight.has(id)) return null;
   inFlight.add(id);
   try {
     let notice = noticeStore.get(id);
-    if (!notice || notice.status === 'cancelled' || notice.status === 'done') return null;
+    if (!notice || notice.status === 'cancelled' || notice.status === 'done' || notice.status === 'draft') return null;
     notice = noticeStore.update(id, { status: 'posting' });
 
     const post: Record<NoticeTarget, () => Promise<string>> = {

@@ -51,7 +51,9 @@ export class NoticeStore {
     if (!fs.existsSync(this.storePath)) return { notices: [] };
     try {
       const parsed = JSON.parse(fs.readFileSync(this.storePath, 'utf-8')) as Partial<NoticeStoreData>;
-      return { notices: Array.isArray(parsed.notices) ? parsed.notices : [] };
+      const notices = Array.isArray(parsed.notices) ? parsed.notices : [];
+      // VRChat グループ用の本文を足す前に予約したレコードには、その項目が無い
+      return { notices: notices.map(notice => ({ ...notice, vrchatText: notice.vrchatText ?? null })) };
     } catch (e) {
       console.error('Failed to load notice store:', e);
       return { notices: [] };
@@ -68,9 +70,9 @@ export class NoticeStore {
     fs.renameSync(tmp, this.storePath);
   }
 
-  /** 出す日時の早い順。 */
+  /** 出す日時の早い順（日時が未定の下書きは先頭）。 */
   list(): Notice[] {
-    return [...this.data.notices].sort((a, b) => a.at.localeCompare(b.at));
+    return [...this.data.notices].sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''));
   }
 
   get(id: string): Notice | undefined {
@@ -85,8 +87,9 @@ export class NoticeStore {
     }
   }
 
-  add(id: string, input: NoticeInput, now: Date = new Date()): Notice {
-    const notice: Notice = { ...input, id, createdAt: now.toISOString(), status: 'scheduled', results: {} };
+  /** 予約する。status に 'draft' を渡すと、予約せずに下書きとして残す。 */
+  add(id: string, input: NoticeInput, status: 'scheduled' | 'draft' = 'scheduled', now: Date = new Date()): Notice {
+    const notice: Notice = { ...input, id, createdAt: now.toISOString(), status, results: {} };
     this.data.notices.push(notice);
     this.save();
     return notice;

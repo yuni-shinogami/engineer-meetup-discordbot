@@ -47,7 +47,7 @@ button:disabled { opacity: .5; cursor: default; }
 label { display: block; font-size: .85rem; color: var(--muted); margin: 12px 0 4px; }
 input[type="datetime-local"], input[type="text"], textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 textarea { min-height: 12em; resize: vertical; }
-textarea#x-text { min-height: 5em; }
+textarea#x-text, textarea#vrchat-text { min-height: 5em; }
 .row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: .95rem; color: var(--text); margin: 0; }
 .count { font-size: .8rem; color: var(--muted); text-align: right; }
@@ -104,7 +104,7 @@ textarea#x-text { min-height: 5em; }
           <label class="check"><input type="radio" name="mode" id="m-test"> テスト（テスト用のアカウント・チャンネル・グループ）</label>
         </div>
 
-        <label for="text">本文（Discord・VRChat グループ。X 用の本文が空なら X にも）</label>
+        <label for="text">本文（Discord。X 用・VRChat グループ用の本文が空なら、そこにも出ます）</label>
         <textarea id="text"></textarea>
         <div class="count" id="text-count"></div>
 
@@ -115,6 +115,9 @@ textarea#x-text { min-height: 5em; }
         </div>
 
         <div id="vrchat-box">
+          <label for="vrchat-text">VRChat グループ用の本文（空なら本文と同じ）</label>
+          <textarea id="vrchat-text"></textarea>
+          <div class="count" id="vrchat-count"></div>
           <label for="vrchat-title">VRChat グループのタイトル（空なら本文の 1 行目）</label>
           <input type="text" id="vrchat-title">
           <div class="count" id="title-count"></div>
@@ -146,6 +149,7 @@ textarea#x-text { min-height: 5em; }
     <div class="note" id="note" hidden></div>
     <div class="actions">
       <button class="primary" id="save"></button>
+      <button id="draft"></button>
       <button id="test" title="いま入力している内容を、テスト用の X・Discord・VRChat グループに今すぐ出します。予約はそのままです">🧪 テストで今すぐ出す</button>
       <button id="run" hidden>▶ 残りを今すぐ出す</button>
       <button id="copy" hidden>複製して新しく作る</button>
@@ -161,7 +165,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TARGETS = [['x', 'X'], ['discord', 'Discord のお知らせ'], ['vrchat', 'VRChat グループ']];
 const STATUS = {
-  scheduled: ['予約中', ''], posting: ['投稿の途中', 'bad'], done: ['投稿済み', 'good'],
+  draft: ['下書き', ''], scheduled: ['予約中', ''], posting: ['投稿の途中', 'bad'], done: ['投稿済み', 'good'],
   failed: ['出せなかった出し先があります', 'bad'], missed: ['時刻を過ぎたので出していません', 'bad'], cancelled: ['取り消し済み', ''],
 };
 // X の文字数の数え方（Bot の weightedLength と同じ）。ラテン文字などは 1、日本語などは 2
@@ -173,6 +177,8 @@ let current = null;
 // 画像。keep はそのまま、none は付けない（外す）、new は選び直した画像（dataUrl）
 let image = { mode: 'none', dataUrl: null };
 let cancelArmed = false;
+// 変えられるのは、予約中の告知と下書き（と、まだ保存していない新しい告知）
+const isEditable = () => Boolean(current) && ['scheduled', 'draft'].includes(current.status);
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -206,9 +212,11 @@ function renderList() {
   const group = (title, rows, empty) => `<h2>${esc(title)}</h2>${rows.length ? rows.map(item).join('') : (empty ? `<p class="empty">${esc(empty)}</p>` : '')}`;
   const attention = notices.filter(n => ['failed', 'missed', 'posting'].includes(n.status));
   const scheduled = notices.filter(n => n.status === 'scheduled');
+  const drafts = notices.filter(n => n.status === 'draft');
   const past = notices.filter(n => ['done', 'cancelled'].includes(n.status)).reverse().slice(0, 30);
   $('list').innerHTML = (attention.length ? group('確認が必要', attention) : '')
     + group('予約中', scheduled, '予約している告知はありません。「＋ 新しい告知」から予約できます。')
+    + (drafts.length ? group('下書き', drafts) : '')
     + (past.length ? group('これまでの告知', past) : '');
   for (const el of document.querySelectorAll('.item')) el.onclick = () => open(notices.find(n => n.id === el.dataset.id));
 }
@@ -230,7 +238,7 @@ function defaultAt() {
 }
 
 function open(n) {
-  current = n || { id: null, status: 'scheduled', isProd: true, targets: ['x', 'discord', 'vrchat'], text: '', xText: null, vrchatTitle: null, mention: true, vrchatNotify: true, atLocal: defaultAt(), results: {}, hasImage: false };
+  current = n || { id: null, status: 'scheduled', isProd: true, targets: ['x', 'discord', 'vrchat'], text: '', xText: null, vrchatText: null, vrchatTitle: null, mention: true, vrchatNotify: true, atLocal: defaultAt(), results: {}, hasImage: false };
   image = { mode: current.hasImage ? 'keep' : 'none', dataUrl: null };
   cancelArmed = false;
   $('at').value = current.atLocal;
@@ -239,6 +247,7 @@ function open(n) {
   $('m-test').checked = !current.isProd;
   $('text').value = current.text;
   $('x-text').value = current.xText || '';
+  $('vrchat-text').value = current.vrchatText || '';
   $('vrchat-title').value = current.vrchatTitle || '';
   $('mention').checked = current.mention;
   $('vrchat-notify').checked = current.vrchatNotify;
@@ -266,6 +275,7 @@ function form() {
     isProd: $('m-prod').checked,
     text: $('text').value,
     xText: $('x-text').value,
+    vrchatText: $('vrchat-text').value,
     vrchatTitle: $('vrchat-title').value,
     mention: $('mention').checked,
     vrchatNotify: $('vrchat-notify').checked,
@@ -280,7 +290,7 @@ function imageSrc() {
 
 // 入力に合わせて、文字数・見え方・ボタンを描き直す
 function refresh() {
-  const f = form(), editable = current.status === 'scheduled';
+  const f = form(), editable = isEditable();
   const has = t => f.targets.includes(t);
   for (const el of $('editor').querySelectorAll('input, textarea')) el.disabled = !editable;
   $('x-box').hidden = !has('x');
@@ -292,7 +302,9 @@ function refresh() {
   count($('text-count'), f.text.length, limits.text, ' 文字');
   const xText = f.xText.trim() || f.text.trim();
   count($('x-count'), weight(xText), limits.xWeight, '（日本語は 1 文字を 2 と数えます）');
-  const firstLine = (f.text.split('\n').find(l => l.trim()) || '').trim();
+  const vrchatText = f.vrchatText.trim() || f.text.trim();
+  count($('vrchat-count'), f.vrchatText.trim().length, limits.text, ' 文字');
+  const firstLine = (vrchatText.split('\n').find(l => l.trim()) || '').trim();
   const title = f.vrchatTitle.trim() || (firstLine.length > limits.vrchatTitle ? firstLine.slice(0, limits.vrchatTitle - 1) + '…' : firstLine);
   count($('title-count'), f.vrchatTitle.trim().length, limits.vrchatTitle, ' 文字');
 
@@ -307,7 +319,7 @@ function refresh() {
   const previews = [];
   if (has('x')) previews.push(`<div class="preview"><div class="to">X</div><div class="body">${xText ? esc(xText) : none}</div>${img}</div>`);
   if (has('discord')) previews.push(`<div class="preview"><div class="to">Discord のお知らせ</div><div class="body">${f.mention ? '<span class="mention">@お知らせのロール</span>\n' : ''}${f.text.trim() ? esc(f.text.trim()) : none}</div>${img}</div>`);
-  if (has('vrchat')) previews.push(`<div class="preview"><div class="to">VRChat グループ${f.vrchatNotify ? '（メンバーに通知）' : ''}</div><div class="title">${esc(title)}</div><div class="body">${f.text.trim() ? esc(f.text.trim()) : none}</div></div>`);
+  if (has('vrchat')) previews.push(`<div class="preview"><div class="to">VRChat グループ${f.vrchatNotify ? '（メンバーに通知）' : ''}</div><div class="title">${esc(title)}</div><div class="body">${vrchatText ? esc(vrchatText) : none}</div></div>`);
   $('previews').innerHTML = previews.join('') || '<p class="empty">出し先を選ぶと、ここに見え方が出ます。</p>';
   $('prod-note').textContent = !editable ? '' : f.isProd ? '本番のアカウント・チャンネル・グループに出ます。' : 'テスト用のアカウント・チャンネル・グループに出ます。本番には出ません。';
 
@@ -317,12 +329,16 @@ function refresh() {
     return `<li>${r.ref ? '✅' : '❌'} ${esc(l)}: ${esc(r.ref || r.error || '失敗')}</li>`;
   }).join('');
 
+  const draft = current.status === 'draft';
   $('save').hidden = !editable;
-  $('save').textContent = current.id ? '変更を保存する' : 'この内容で予約する';
+  $('save').textContent = current.id && !draft ? '変更を保存する' : 'この内容で予約する';
+  $('draft').hidden = !editable;
+  $('draft').textContent = !current.id ? '下書きとして保存する' : draft ? '下書きを保存する' : '下書きに戻す';
+  $('draft').title = current.id && !draft ? '予約から外して、下書きに戻します。この告知は、もう一度予約するまで出ません' : '予約せずに、書きかけのまま残します。日時や出し先が決まっていなくても保存できます';
   $('run').hidden = !['failed', 'missed'].includes(current.status);
   $('copy').hidden = !current.id;
-  $('cancel').hidden = !current.id || !['scheduled', 'failed', 'missed'].includes(current.status);
-  $('cancel').textContent = cancelArmed ? 'もう一度押すと取り消します' : '予約を取り消す';
+  $('cancel').hidden = !current.id || !['draft', 'scheduled', 'failed', 'missed'].includes(current.status);
+  $('cancel').textContent = cancelArmed ? (draft ? 'もう一度押すと捨てます' : 'もう一度押すと取り消します') : draft ? '下書きを捨てる' : '予約を取り消す';
 }
 
 function showError(error) {
@@ -352,17 +368,23 @@ $('file').onchange = () => pickImage($('file').files[0]);
 $('image-remove').onclick = () => { image = { mode: 'none', dataUrl: null }; $('file').value = ''; refresh(); };
 for (const type of ['dragenter', 'dragover']) $('drop').addEventListener(type, e => { e.preventDefault(); $('drop').classList.add('over'); });
 for (const type of ['dragleave', 'drop']) $('drop').addEventListener(type, e => { e.preventDefault(); $('drop').classList.remove('over'); });
-$('drop').addEventListener('drop', e => { if (current && current.status === 'scheduled') pickImage(e.dataTransfer.files[0]); });
+$('drop').addEventListener('drop', e => { if (isEditable()) pickImage(e.dataTransfer.files[0]); });
 
-$('save').onclick = () => act($('save'), async () => {
-  const body = form();
+// 入力中の内容を送る。draft が true なら下書きとして残し、false なら予約する
+async function submit(draft) {
+  const was = current.id ? current.status : null;
+  const body = { ...form(), draft };
   if (image.mode === 'new') body.image = image.dataUrl;
   else if (image.mode === 'none') body.image = null;
   const { notice } = current.id ? await api('PUT', `api/notices/${current.id}`, body) : await api('POST', 'api/notices', body);
   await load();
-  toast(current.id ? '変更を保存しました。' : `予約しました。${notice.atLabel} に自動で出します。`);
+  if (draft) toast(was === 'scheduled' ? '下書きに戻しました。もう一度予約するまで出ません。' : '下書きを保存しました。');
+  else toast(was === 'scheduled' ? '変更を保存しました。' : `予約しました。${notice.atLabel} に自動で出します。`);
   open(notices.find(n => n.id === notice.id));
-});
+}
+
+$('save').onclick = () => act($('save'), () => submit(false));
+$('draft').onclick = () => act($('draft'), () => submit(true));
 
 // いま入力している内容を、テスト用の出し先に今すぐ出す。保存していない変更もそのまま試せ、予約には触らない
 $('test').onclick = () => act($('test'), async () => {
@@ -379,9 +401,10 @@ $('test').onclick = () => act($('test'), async () => {
 $('cancel').onclick = () => {
   if (!cancelArmed) { cancelArmed = true; refresh(); return; }
   act($('cancel'), async () => {
+    const wasDraft = current.status === 'draft';
     const { notice } = await api('POST', `api/notices/${current.id}/cancel`, {});
     await load();
-    toast('予約を取り消しました。');
+    toast(wasDraft ? '下書きを捨てました。' : '予約を取り消しました。');
     open(notices.find(n => n.id === notice.id));
   });
 };
@@ -403,6 +426,7 @@ $('copy').onclick = () => {
   $('m-test').checked = !n.isProd;
   $('text').value = n.text;
   $('x-text').value = n.xText || '';
+  $('vrchat-text').value = n.vrchatText || '';
   $('vrchat-title').value = n.vrchatTitle || '';
   $('mention').checked = n.mention;
   $('vrchat-notify').checked = n.vrchatNotify;

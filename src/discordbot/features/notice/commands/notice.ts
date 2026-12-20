@@ -78,15 +78,21 @@ function textInput(id: string, label: string, style: TextInputStyle, required: b
 
 function contentModal(customId: string, title: string, current?: Notice): ModalBuilder {
   return new ModalBuilder().setCustomId(customId).setTitle(title).addComponents(
-    textInput('text', '本文（Discord・VRChat グループ・X）', TextInputStyle.Paragraph, true, NOTICE_TEXT_MAX, current?.text),
+    textInput('text', '本文（Discord。下の欄が空なら X・VRChat にも）', TextInputStyle.Paragraph, true, NOTICE_TEXT_MAX, current?.text),
     textInput('x_text', 'X 用の本文（空なら本文と同じ。全角 140 文字まで）', TextInputStyle.Paragraph, false, 280, current?.xText),
+    textInput('vrchat_text', 'VRChat グループ用の本文（空なら本文と同じ）', TextInputStyle.Paragraph, false, NOTICE_TEXT_MAX, current?.vrchatText),
     textInput('vrchat_title', 'VRChat グループのタイトル（空なら本文の 1 行目）', TextInputStyle.Short, false, VRCHAT_TITLE_MAX, current?.vrchatTitle),
   );
 }
 
 function readContent(interaction: ModalSubmitInteraction) {
   const field = (id: string) => interaction.fields.getTextInputValue(id).trim();
-  return { text: field('text'), xText: field('x_text') || null, vrchatTitle: field('vrchat_title') || null };
+  return {
+    text: field('text'),
+    xText: field('x_text') || null,
+    vrchatText: field('vrchat_text') || null,
+    vrchatTitle: field('vrchat_title') || null,
+  };
 }
 
 async function handleAdd(interaction: ChatInputCommandInteraction) {
@@ -133,11 +139,11 @@ async function handleAdd(interaction: ChatInputCommandInteraction) {
 }
 
 async function handleList(interaction: ChatInputCommandInteraction) {
-  const open = noticeStore.list().filter(notice => ['scheduled', 'posting', 'failed', 'missed'].includes(notice.status));
+  const open = noticeStore.list().filter(notice => ['draft', 'scheduled', 'posting', 'failed', 'missed'].includes(notice.status));
   const web = config.noticeWebUrl ? [`管理画面（予約・一覧・編集）: ${config.noticeWebUrl}`] : [];
   await interaction.reply({
     content: (open.length
-      ? ['📣 **予約している告知**', ...open.map(noticeLine), '', '内容を見る・直す・取り消すときは `/notice show id:<ID>`', ...web]
+      ? ['📣 **予約している告知と下書き**', ...open.map(noticeLine), '', '内容を見る・直す・取り消すときは `/notice show id:<ID>`', ...web]
       : ['ℹ️ 予約している告知はありません。`/notice add` で予約できます。', ...web]).join('\n'),
     allowedMentions: { parse: [] },
   });
@@ -263,7 +269,7 @@ export async function handleNoticeRetimeButton(interaction: ButtonInteraction, a
   if (!notice) return;
   await interaction.showModal(
     new ModalBuilder().setCustomId(buildCustomId(NOTICE_RETIME_MODAL, notice.id)).setTitle('告知の日時を変える').addComponents(
-      textInput('when', '出す日時（例: 12/25 20:00）', TextInputStyle.Short, true, 20, formatWhenInput(new Date(notice.at))),
+      textInput('when', '出す日時（例: 12/25 20:00）', TextInputStyle.Short, true, 20, notice.at ? formatWhenInput(new Date(notice.at)) : null),
     ),
   );
 }

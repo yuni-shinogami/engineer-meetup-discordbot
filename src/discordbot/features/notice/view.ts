@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { buildCustomId } from '../../interactions';
-import { formatWhen, vrchatTitleOf } from './notice';
+import { vrchatTitleOf, whenLabel } from './notice';
 import { Notice, NOTICE_STATUS_LABELS, NOTICE_TARGET_LABELS, NOTICE_TARGETS } from './types';
 
 /*
@@ -13,7 +13,7 @@ export const NOTICE_CANCEL_BUTTON = 'notice:cancel';
 export const NOTICE_RUN_BUTTON = 'notice:run';
 
 /** 確認に出す本文の長さ。長い本文は途中まで出す（メッセージの上限に収めるため）。 */
-const PREVIEW_MAX = 1000;
+const PREVIEW_MAX = 600;
 
 const quote = (text: string) => {
   const shown = text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX)}…（以下略）` : text;
@@ -43,7 +43,7 @@ function resultLines(notice: Notice): string[] {
 export function noticeLine(notice: Notice): string {
   const head = notice.text.split('\n')[0]!.slice(0, 30);
   const targets = NOTICE_TARGETS.filter(target => notice.targets.includes(target)).map(target => NOTICE_TARGET_LABELS[target]).join('・');
-  return `・\`${notice.id}\` ${formatWhen(new Date(notice.at))}${notice.isProd ? '' : '（テスト）'}　${targets}　${NOTICE_STATUS_LABELS[notice.status]}　${head}`;
+  return `・\`${notice.id}\` ${whenLabel(notice.at)}${notice.isProd ? '' : '（テスト）'}　${targets}　${NOTICE_STATUS_LABELS[notice.status]}　${head}`;
 }
 
 /** 予約した告知の内容の確認と、状態に合ったボタン。メッセージの返信・編集にそのまま渡せる。 */
@@ -51,15 +51,17 @@ export function noticeView(notice: Notice) {
   const lines = [
     `📣 **予約した告知** \`${notice.id}\`（${notice.isProd ? '🚀本番' : '🧪テスト'}）`,
     `状態: ${NOTICE_STATUS_LABELS[notice.status]}`,
-    `日時: ${formatWhen(new Date(notice.at))}`,
+    `日時: ${whenLabel(notice.at)}`,
     `出し先: ${targetLine(notice)}`,
     `画像: ${notice.imagePath ? 'あり（X と Discord に付けます）' : 'なし'}`,
     ...resultLines(notice),
+    ...(notice.status === 'draft' ? ['下書きは、管理画面で続きを書いて予約します。'] : []),
     '',
     '**本文**',
     quote(notice.text),
   ];
   if (notice.targets.includes('x') && notice.xText) lines.push('**X 用の本文**', quote(notice.xText));
+  if (notice.targets.includes('vrchat') && notice.vrchatText) lines.push('**VRChat グループ用の本文**', quote(notice.vrchatText));
   if (notice.targets.includes('vrchat')) lines.push(`**VRChat グループのタイトル**: ${vrchatTitleOf(notice)}`);
 
   const button = (key: string, label: string, style: ButtonStyle) =>
