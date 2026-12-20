@@ -140,7 +140,7 @@ async function handleAdd(interaction: ChatInputCommandInteraction) {
 
 async function handleList(interaction: ChatInputCommandInteraction) {
   const open = noticeStore.list().filter(notice => ['draft', 'scheduled', 'posting', 'failed', 'missed'].includes(notice.status));
-  const web = config.noticeWebUrl ? [`管理画面（予約・一覧・編集）: ${config.noticeWebUrl}`] : [];
+  const web = config.adminWebUrl ? [`管理画面（予約・一覧・編集）: ${config.adminWebUrl}`] : [];
   await interaction.reply({
     content: (open.length
       ? ['📣 **予約している告知と下書き**', ...open.map(noticeLine), '', '内容を見る・直す・取り消すときは `/notice show id:<ID>`', ...web]

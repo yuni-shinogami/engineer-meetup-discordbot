@@ -21,6 +21,9 @@
 body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; line-height: 1.6; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
 header h1 { font-size: 1.15rem; margin: 0; }
+header nav { display: flex; gap: 12px; font-size: .9rem; }
+header nav a { color: var(--muted); text-decoration: none; }
+header nav a.here { color: var(--text); font-weight: 600; }
 header .me { color: var(--muted); font-size: .8rem; margin-left: auto; }
 main { max-width: 1440px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 main.editing { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); }
@@ -77,6 +80,7 @@ textarea#x-text, textarea#vrchat-text { min-height: 5em; }
 <body>
 <header>
   <h1>告知の予約</h1>
+  <nav><a href="./" class="here">告知</a><a href="shift">シフト</a></nav>
   <button class="primary" id="new">＋ 新しい告知</button>
   <span class="me" id="me"></span>
 </header>

@@ -14,7 +14,7 @@ import {
   noticeCommand,
 } from './commands/notice';
 import { startNoticeRunner } from './runner';
-import { startNoticeWeb } from './web';
+import { noticeWebHandler } from './web';
 import { NOTICE_CANCEL_BUTTON, NOTICE_EDIT_BUTTON, NOTICE_RETIME_BUTTON, NOTICE_RUN_BUTTON } from './view';
 
 /**
@@ -36,9 +36,7 @@ export const noticeFeature: BotFeature = {
     [NOTICE_EDIT_MODAL]: handleNoticeEditModal,
     [NOTICE_RETIME_MODAL]: handleNoticeRetimeModal,
   },
-  // 時刻になった告知を出す見回りと、管理画面（設定しているときだけ）を始める
-  onReady: async client => {
-    await startNoticeRunner(client);
-    startNoticeWeb(client);
-  },
+  web: noticeWebHandler,
+  // 時刻になった告知を出す見回りを始める
+  onReady: client => startNoticeRunner(client),
 };

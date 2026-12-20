@@ -4,9 +4,9 @@
  */
 export const SHIFT_SCHEDULES = [
   {
-    label: 'シフトの空きの知らせ',
+    label: 'シフトの担当が決まっていない日の知らせ',
     expr: process.env.SHIFT_OPEN_CRON ?? '5 12 * * 1',
-    description: '直近の開催日に担当が決まっていない日があれば、スタッフに知らせてシフト表を出す',
+    description: '希望を募集している直近の日に担当が決まっていなければ、スタッフ（希望なし）か運営（承認待ち）に知らせてシフト表を出す',
   },
   {
     label: 'シフトの前日リマインド',

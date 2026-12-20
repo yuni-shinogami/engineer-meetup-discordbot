@@ -146,24 +146,26 @@ export const config = {
   /** シフトの知らせ（空いている日・担当へのリマインド）を送るチャンネル。未設定なら運営チャンネル。 */
   shiftChannelId: process.env.SHIFT_CHANNEL_ID || '',
   shiftStorePath: process.env.SHIFT_STORE_PATH || './state/shifts.json',
-  /** シフト表に並べる開催回数（直近から） */
+  /** 管理画面で希望を募集するときの、期間の初期値（次の開催日からの開催回数） */
   shiftWeeks: intEnv('SHIFT_WEEKS', 6),
-  /** 担当が決まっていないと知らせる範囲（直近の開催回数）。0 にすると知らせない */
+  /** 担当が決まっていないと知らせる範囲（希望を募集している日のうち、直近の何回分か）。0 にすると知らせない */
   shiftOpenNoticeWeeks: intEnv('SHIFT_OPEN_NOTICE_WEEKS', 2),
 
   // --- 予約した告知（決めた日時に 1 回だけ出す告知。features/notice/） ---
   noticeStorePath: process.env.NOTICE_STORE_PATH || './state/notices.json',
   /** 告知に添付する画像の置き場所（<告知の ID>.<拡張子>） */
   noticeImagesDir: process.env.NOTICE_IMAGES_DIR || './state/notice-images',
+
+  // --- 運営の管理画面（Web。shared/admin-web.ts。告知の予約とシフトの画面を持つ） ---
   /**
-   * 管理画面（Web）を待ち受けるポート。0（未設定）なら起動しない。127.0.0.1 だけに待ち受け、
-   * 外へは `tailscale serve` で tailnet の中だけに出す（features/notice/web.ts）。
+   * 管理画面を待ち受けるポート。0（未設定）なら起動しない。127.0.0.1 だけに待ち受け、
+   * 外へは `tailscale serve` で tailnet の中だけに出す。前の名前（NOTICE_WEB_*）でも読む。
    */
-  noticeWebPort: intEnv('NOTICE_WEB_PORT', 0),
+  adminWebPort: intEnv('ADMIN_WEB_PORT', intEnv('NOTICE_WEB_PORT', 0)),
   /** 管理画面を使ってよい人の、tailnet のログイン名（カンマ区切り）。空なら管理画面は起動しない。 */
-  noticeWebAllowedLogins: process.env.NOTICE_WEB_ALLOWED_LOGINS || '',
+  adminWebAllowedLogins: process.env.ADMIN_WEB_ALLOWED_LOGINS || process.env.NOTICE_WEB_ALLOWED_LOGINS || '',
   /** 管理画面の URL。/notice list で案内する。 */
-  noticeWebUrl: process.env.NOTICE_WEB_URL || '',
+  adminWebUrl: process.env.ADMIN_WEB_URL || process.env.NOTICE_WEB_URL || '',
 };
 
 export function ltForumChannelId(isProd: boolean): string {

@@ -12,7 +12,7 @@
 | `state/lt-materials/` | LT 告知の素材画像 | `LT_MATERIALS_DIR` |
 | `state/latest.json` | 直近に作成したインスタンス情報 | `VRC_STATE_DIR` |
 | `state/vrc-links.json` | Discord ↔ VRChat アカウント対応表 | `VRC_LINK_STORE_PATH` |
-| `state/shifts.json` | スタッフのシフト（開催日ごとの主催の担当） | `SHIFT_STORE_PATH` |
+| `state/shifts.json` | スタッフのシフト（開催日ごとの担当・希望・募集している日） | `SHIFT_STORE_PATH` |
 | `state/notices.json` | 予約した告知（日時・文面・出し先・出し先ごとの結果） | `NOTICE_STORE_PATH` |
 | `state/notice-images/` | 予約した告知に添付する画像 | `NOTICE_IMAGES_DIR` |
 | `state/activity/` | サーバーのアクティビティの日別・ユーザー別集計と、ユーザー名の対応表（`users.json`） | `ACTIVITY_DIR` |
@@ -152,9 +152,9 @@ systemctl daemon-reload
 systemctl enable --now engineer-meetup-bot engineer-meetup-deploy.timer
 ```
 
-## 予約した告知の管理画面
+## 運営の管理画面（告知の予約とシフト）
 
-`.env` に `NOTICE_WEB_PORT`（例: 8090）と `NOTICE_WEB_ALLOWED_LOGINS`（使ってよい人の tailnet のログイン名）を書いて Bot を再起動すると、
+`.env` に `ADMIN_WEB_PORT`（例: 8090）と `ADMIN_WEB_ALLOWED_LOGINS`（使ってよい人の tailnet のログイン名）を書いて Bot を再起動すると（前の名前の `NOTICE_WEB_PORT`・`NOTICE_WEB_ALLOWED_LOGINS` でも動きます）、
 Bot が 127.0.0.1 のそのポートで管理画面を待ち受けます。サーバーで次を 1 度だけ実行すると、tailnet の中から `https://<ホスト名>.<tailnet>.ts.net/` で開けます。
 
 ```bash

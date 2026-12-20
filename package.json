@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "build": "rm -rf dist && tsc && cp -r src/image-gen/assets dist/image-gen/ && cp src/image-gen/templates/*.css dist/image-gen/templates/ && cp -r src/x/assets dist/x/ && cp -r src/vrchat/assets dist/vrchat/ && cp -r src/discordbot/features/notice/web-assets dist/discordbot/features/notice/",
+    "build": "rm -rf dist && tsc && cp -r src/image-gen/assets dist/image-gen/ && cp src/image-gen/templates/*.css dist/image-gen/templates/ && cp -r src/x/assets dist/x/ && cp -r src/vrchat/assets dist/vrchat/ && cp -r src/discordbot/features/notice/web-assets dist/discordbot/features/notice/ && cp -r src/discordbot/features/shift/web-assets dist/discordbot/features/shift/",
     "start": "ts-node src/discordbot/index.ts",
     "test": "vitest run",
     "test:watch": "vitest",

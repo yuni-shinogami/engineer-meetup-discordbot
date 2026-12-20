@@ -35,9 +35,10 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 | 告知画像 | `/generate-lt-image`・LT の素材がそろったとき | `features/lt/commands/generate-lt-image.ts`・`features/lt/announce-image.ts`・`src/image-gen/` |
 | 司会進行スライド | `/slides`・開催確認の YES | `features/slides/`・`src/canva/`・`src/video/` |
 | 活動の集計 | Discord のイベント（メッセージ・リアクション・VC・参加と退出）・`npm run activity:backfill` | `features/activity/` |
-| スタッフのシフト | `/shift`・シフト表の日付のボタン・月曜 12:05 と毎日 20:00・18:00（cron） | `features/shift/`（`commands/shift.ts`・`shift.ts`・`reminders.ts`・`store.ts`）。cron の時刻は `features/shift/schedules.ts`。`/create-instance` がその日の担当を招待に使う |
-| 予約した告知 | 管理画面（Web。起動時に待ち受けを始める）・`/notice`・内容の確認のボタンとモーダル・20 秒おきの見回り（起動時に始める） | `features/notice/`（`web.ts`・`web-assets/index.html`・`commands/notice.ts`・`notice.ts`・`post.ts`・`runner.ts`・`view.ts`・`store.ts`） |
+| スタッフのシフト | 管理画面（希望の募集と担当の承認）・`/shift`・シフト表の日付のボタン（希望）・月曜 12:05 と毎日 20:00・18:00（cron） | `features/shift/`（`web.ts`・`web-assets/shift.html`・`commands/shift.ts`・`shift.ts`・`reminders.ts`・`store.ts`）。cron の時刻は `features/shift/schedules.ts`。`/create-instance` がその日の担当を招待に使う |
+| 予約した告知 | 管理画面・`/notice`・内容の確認のボタンとモーダル・20 秒おきの見回り（起動時に始める） | `features/notice/`（`web.ts`・`web-assets/index.html`・`commands/notice.ts`・`notice.ts`・`post.ts`・`runner.ts`・`view.ts`・`store.ts`） |
 | 状態の確認 | `/status`・`/check-permissions` | `features/admin/` |
+| 運営の管理画面 | ブラウザ（tailnet の中だけ。起動時に待ち受けを始める） | `shared/admin-web.ts`（待ち受け・誰が使えるかの確認）。画面と API は各機能の `BotFeature` の `web`（告知は `features/notice/web.ts`、シフトは `features/shift/web.ts`） |
 | （共通の部品） | どの機能からも使う | `shared/interaction.ts`（運営ロールの確認・エラーの返信）・`shared/x-post-url.ts`（ツイートの URL）・`shared/meetup-dates.ts`（開催日の算出と日付の書式） |
 
 ## 入口
@@ -48,6 +49,7 @@ Bot が何かを始めるきっかけは、すべて各機能の `BotFeature`（
 | :--- | :--- |
 | スラッシュコマンド | `BotFeature` の `commands` |
 | ボタン・モーダル・セレクト | `BotFeature` の `buttons`・`modals`・`selects`（キーは customId の先頭） |
+| 管理画面（Web）の画面と API | `BotFeature` の `web`（入口が全部の機能の分をまとめて、`shared/admin-web.ts` で待ち受ける） |
 | 起動時の処理 | `BotFeature` の `onReady`（活動の集計を始める、LT フォーラムを確かめる など） |
 | 定期実行 | cron の時刻は `features/meetup/schedules.ts` と `features/shift/schedules.ts`。`scheduler.ts` が登録し、`features/meetup` の `triggerConfirmMeetup`・`triggerPreAnnounce` と、`features/shift` の `triggerShiftOpenNotice`・`triggerShiftReminder` を呼ぶ |
 
@@ -133,9 +135,11 @@ src/
         store.ts        日別集計の足し込みと書き出し（state/activity/YYYY-MM-DD.json・users.json）
         backfill.ts     過去のメッセージ履歴からメッセージの集計を作り直す（npm run activity:backfill）
       shift/          スタッフのシフト（その開催日の主催の担当）と /shift
-        shift.ts        スタッフかどうか（ロール）・シフト表のメッセージ・その日の担当
-        store.ts        シフトの永続化（state/shifts.json、原子的書き込み）
-        reminders.ts    空いている日の知らせと、担当への前日・当日のリマインド
+        shift.ts        スタッフかどうか（ロール）・シフト表のメッセージ（担当と希望者）・その日の担当・シフト表を出す／描き直す
+        store.ts        シフトの永続化（担当・希望・募集している日・表示名。state/shifts.json、原子的書き込み）
+        reminders.ts    担当が決まっていない日の知らせと、担当への前日・当日のリマインド
+        web.ts          シフトの管理画面（希望の募集・担当の承認）の画面と API
+        web-assets/     シフトの管理画面の HTML
         schedules.ts    シフトの知らせの時刻（cron 式。SHIFT_OPEN_CRON・SHIFT_EVE_CRON・SHIFT_DAY_CRON で変えられる）
       notice/         予約した告知（決めた日時に 1 回だけ出す告知）と /notice
         types.ts        告知のレコード・出し先・状態
@@ -144,12 +148,13 @@ src/
         post.ts         X・Discord のお知らせ・VRChat グループへの投稿（出せた出し先を控え、二重に出さない）
         runner.ts       時刻になった告知を出す見回りと、運営への結果の知らせ
         view.ts         内容の確認のメッセージとボタン
-        web.ts          管理画面のサーバー（127.0.0.1 だけに待ち受け、tailscale serve が tailnet の中に出す。使えるのは許可したログイン名だけ）
+        web.ts          告知の管理画面の画面と API（待ち受けは shared/admin-web.ts）
         web-assets/     管理画面の HTML（一覧・入力・出たときの見え方）
       admin/          運営向けの確認（/status・/check-permissions）
         next-run.ts     cron 式から次に動く時刻を出す（/status に表示する）
     shared/
       interaction.ts  どの機能からも使う、運営ロールの確認とエラーの返信
+      admin-web.ts    運営の管理画面（Web）の土台。127.0.0.1 だけに待ち受け（tailscale serve が tailnet の中に出す）、使えるのは許可したログイン名だけ
       x-post-url.ts   ツイート ID から投稿 URL を組み立てる（本番／テストのアカウントを選ぶ）
       meetup-dates.ts 次の開催日の算出と日付の書式（MEETUP_WEEKDAY に従う）
   x/

@@ -2,11 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Client } from 'discord.js';
 
 const mocks = vi.hoisted(() => ({
-  shifts: new Map<string, { userId: string }>(),
   config: {
     staffRoleId: 'role-staff',
     operatorRoleId: 'role-op',
-    shiftWeeks: 3,
     shiftOpenNoticeWeeks: 2,
     shiftChannelId: '',
     operationsChannelId: 'ch-ops',
@@ -18,15 +16,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../config', () => ({ config: mocks.config }));
 vi.mock('../../../storage', () => ({ storage: mocks.storage }));
-vi.mock('../store', () => ({ shiftStore: { get: (date: string) => mocks.shifts.get(date) } }));
+vi.mock('../store', async () => ({ shiftStore: (await import('./fake-store')).fakeStore }));
 
 import { triggerShiftOpenNotice, triggerShiftReminder } from '../reminders';
+import { fakeStore } from './fake-store';
 
 type Sent = { content: string; allowedMentions: unknown; components?: unknown[] };
 
 function client() {
-  const send = vi.fn().mockResolvedValue(undefined);
-  const fetch = vi.fn().mockResolvedValue({ send });
+  const send = vi.fn().mockResolvedValue({ id: 'msg-notice' });
+  const fetch = vi.fn().mockResolvedValue({ id: 'ch-ops', send });
   return { client: { channels: { fetch } } as unknown as Client, send, fetch };
 }
 
@@ -38,87 +37,90 @@ const THURSDAY = new Date(2026, 11, 24, 20, 0);
 const FRIDAY = new Date(2026, 11, 25, 18, 0);
 
 beforeEach(() => {
-  mocks.shifts.clear();
+  fakeStore.reset();
   mocks.config.shiftChannelId = '';
   mocks.storage.confirmAnswered = false;
   mocks.storage.isScheduled = false;
 });
 
 describe('担当へのリマインド', () => {
-  it('前日は、明日の担当に運営チャンネルで知らせる', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
-    const c = client();
-    expect(await triggerShiftReminder(c.client, 'eve', THURSDAY)).toBe(true);
-    expect(c.fetch).toHaveBeenCalledWith('ch-ops');
-    expect(sent(c.send).content).toContain('<@u1> 明日 12月25日(金) の主催の担当です');
-    expect(sent(c.send).allowedMentions).toEqual({ users: ['u1'] });
-  });
-
-  it('当日は、今日の担当に知らせる', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
-    const c = client();
-    expect(await triggerShiftReminder(c.client, 'day', FRIDAY)).toBe(true);
-    expect(sent(c.send).content).toContain('<@u1> 今夜 12月25日(金) の主催の担当です');
+  it('前日は明日の担当に、当日は今日の担当に、運営チャンネルで知らせる', async () => {
+    fakeStore.set('2026-12-25', 'u1', 'owner');
+    const eve = client();
+    expect(await triggerShiftReminder(eve.client, 'eve', THURSDAY)).toBe(true);
+    expect(eve.fetch).toHaveBeenCalledWith('ch-ops');
+    expect(sent(eve.send).content).toContain('<@u1> 明日 12月25日(金) の主催の担当です');
+    expect(sent(eve.send).allowedMentions).toEqual({ users: ['u1'] });
+    const day = client();
+    expect(await triggerShiftReminder(day.client, 'day', FRIDAY)).toBe(true);
+    expect(sent(day.send).content).toContain('<@u1> 今夜 12月25日(金) の主催の担当です');
   });
 
   it('送り先のチャンネルを指定していれば、そこへ送る', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
+    fakeStore.set('2026-12-25', 'u1', 'owner');
     mocks.config.shiftChannelId = 'ch-shift';
     const c = client();
     await triggerShiftReminder(c.client, 'day', FRIDAY);
     expect(c.fetch).toHaveBeenCalledWith('ch-shift');
   });
 
-  it('担当がいない日は送らない', async () => {
-    const c = client();
-    expect(await triggerShiftReminder(c.client, 'eve', THURSDAY)).toBe(false);
-    expect(await triggerShiftReminder(c.client, 'day', THURSDAY)).toBe(false);
-    expect(c.send).not.toHaveBeenCalled();
-  });
-
-  it('開催確認に NO と答えた週は送らない', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
-    mocks.storage.confirmAnswered = true;
+  it('希望を出しただけの人（承認していない人）には送らない', async () => {
+    fakeStore.addOpenDates(['2026-12-25']);
+    fakeStore.toggleWish('2026-12-25', 'u1');
     const c = client();
     expect(await triggerShiftReminder(c.client, 'day', FRIDAY)).toBe(false);
     expect(c.send).not.toHaveBeenCalled();
   });
 
-  it('開催確認に YES と答えた週は送る', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
+  it('開催確認に NO と答えた週は送らず、YES と答えた週は送る', async () => {
+    fakeStore.set('2026-12-25', 'u1', 'owner');
     mocks.storage.confirmAnswered = true;
+    const no = client();
+    expect(await triggerShiftReminder(no.client, 'day', FRIDAY)).toBe(false);
     mocks.storage.isScheduled = true;
-    const c = client();
-    expect(await triggerShiftReminder(c.client, 'day', FRIDAY)).toBe(true);
+    expect(await triggerShiftReminder(client().client, 'day', FRIDAY)).toBe(true);
   });
 
   it('送れなくても例外を外に出さない', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
+    fakeStore.set('2026-12-25', 'u1', 'owner');
     const c = client();
     c.fetch.mockRejectedValue(new Error('Missing Access'));
     expect(await triggerShiftReminder(c.client, 'day', FRIDAY)).toBe(false);
   });
 });
 
-describe('空いている日の知らせ', () => {
-  it('直近の開催日に担当がいない日があれば、スタッフのロールに知らせてシフト表を出す', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
+describe('担当が決まっていない日の知らせ', () => {
+  it('希望が出ていない日はスタッフに、承認を待っている日は運営に知らせて、シフト表を出す', async () => {
+    fakeStore.addOpenDates(['2026-12-25', '2027-01-08']);
+    fakeStore.toggleWish('2027-01-08', 'u1');
     const c = client();
     expect(await triggerShiftOpenNotice(c.client, MONDAY)).toBe(true);
     const message = sent(c.send);
     const [heading] = message.content.split('\n');
-    expect(heading).toContain('<@&role-staff>');
-    expect(heading).toContain('1月1日(金)');
-    expect(heading).not.toContain('12月25日(金)');
-    // 通知するのはスタッフのロールだけ。表の中の担当には通知しない
-    expect(message.allowedMentions).toEqual({ roles: ['role-staff'] });
+    expect(heading).toContain('<@&role-staff> <@&role-op>');
+    expect(heading).toContain('希望がまだ出ていない日: 12月25日(金)');
+    expect(heading).toContain('承認を待っている日: 1月8日(金)');
+    // 通知するのはロールだけ。表の中の希望者には通知しない
+    expect(message.allowedMentions).toEqual({ roles: ['role-staff', 'role-op'] });
     expect(message.components).toHaveLength(1);
+    expect(fakeStore.board).toEqual({ channelId: 'ch-ops', messageId: 'msg-notice' });
   });
 
-  it('直近の開催日がすべて決まっていれば、何も送らない', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1' });
-    mocks.shifts.set('2027-01-01', { userId: 'u2' });
+  it('承認を待っている日だけなら、スタッフには通知しない', async () => {
+    fakeStore.addOpenDates(['2026-12-25']);
+    fakeStore.toggleWish('2026-12-25', 'u1');
     const c = client();
+    await triggerShiftOpenNotice(c.client, MONDAY);
+    expect(sent(c.send).allowedMentions).toEqual({ roles: ['role-op'] });
+  });
+
+  it('見るのは、募集している直近の日だけ（募集していない日・先の日は知らせない）', async () => {
+    fakeStore.addOpenDates(['2026-12-25', '2027-01-08', '2027-01-15']);
+    fakeStore.set('2026-12-25', 'u1', 'owner');
+    fakeStore.set('2027-01-08', 'u2', 'owner');
+    const c = client();
+    expect(await triggerShiftOpenNotice(c.client, MONDAY)).toBe(false);
+    fakeStore.reset();
     expect(await triggerShiftOpenNotice(c.client, MONDAY)).toBe(false);
     expect(c.send).not.toHaveBeenCalled();
   });

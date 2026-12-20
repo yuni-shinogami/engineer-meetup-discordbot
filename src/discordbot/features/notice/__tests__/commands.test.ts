@@ -321,5 +321,6 @@ describe('noticeFeature', () => {
     expect(Object.keys(noticeFeature.buttons ?? {}).sort()).toEqual(['notice:cancel', 'notice:edit', 'notice:retime', 'notice:run']);
     expect(Object.keys(noticeFeature.modals ?? {}).sort()).toEqual(['notice:add-modal', 'notice:edit-modal', 'notice:retime-modal']);
     expect(noticeFeature.onReady).toBeTypeOf('function');
+    expect(noticeFeature.web).toBeTypeOf('function');
   });
 });

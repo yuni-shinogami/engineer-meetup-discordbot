@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => {
     },
     postNotice: vi.fn(),
     postNoticeTest: vi.fn(),
-    config: { noticeWebPort: 0, noticeWebAllowedLogins: 'Owner@Example.com, second@example.com', meetupWeekday: 5, ltDateCandidates: 8 },
+    config: { adminWebPort: 0, adminWebAllowedLogins: 'Owner@Example.com, second@example.com', meetupWeekday: 5, ltDateCandidates: 8 },
   };
 });
 

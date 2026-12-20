@@ -1,19 +1,23 @@
-import { ActionRowBuilder, APIInteractionGuildMember, ButtonBuilder, ButtonStyle, GuildMember } from 'discord.js';
+import { ActionRowBuilder, APIInteractionGuildMember, ButtonBuilder, ButtonStyle, Client, GuildMember, TextChannel } from 'discord.js';
 import { config } from '../../config';
 import { buildCustomId } from '../../interactions';
-import { formatMeetupDate, formatShortDate, parseDateKey, upcomingMeetupDates } from '../../shared/meetup-dates';
+import { formatDateKey, formatMeetupDate, formatShortDate, parseDateKey } from '../../shared/meetup-dates';
 import { shiftStore } from './store';
 
 /*
  * スタッフのシフト（その開催日に、主催の代わりに進行する担当）。
+ *
+ * 主催が管理画面で期間を決めて希望を募集し、スタッフはシフト表のボタンで「入れる日」に希望を出す。
+ * 主催が希望者の中から担当を承認すると、その日の担当が決まる。担当は 1 日に 1 人で、
+ * 担当がいない日は、いつもどおり主催が進行する。
  * スタッフはロールで決める。増えたり減ったりしても、Discord でロールを付け外しするだけで済む。
- * 担当は 1 日に 1 人。誰も入っていない日は、いつもどおり主催が進行する。
  */
 
+/** シフト表の日付のボタン。押した人の、その日の希望を入れる・外す。 */
 export const SHIFT_TOGGLE_BUTTON = 'shift:toggle';
 
-/** ボタンは 1 メッセージに 5 行 × 5 個まで */
-const MAX_BUTTONS = 25;
+/** ボタンは 1 メッセージに 5 行 × 5 個まで。シフト表に出せる開催日もこの数まで */
+export const MAX_BOARD_DATES = 25;
 const BUTTONS_PER_ROW = 5;
 
 /** スタッフのロール。専用の指定が無ければ運営ロールの人をスタッフとして扱う。 */
@@ -29,17 +33,12 @@ function hasRole(member: MemberLike, roleId: string): boolean {
   return Array.isArray(member.roles) && member.roles.includes(roleId);
 }
 
-/** シフトに入れる人か。スタッフのロールか運営ロールを持つ人。 */
+/** 希望を出せる人か。スタッフのロールか運営ロールを持つ人。 */
 export function memberIsStaff(member: MemberLike): boolean {
   return hasRole(member, staffRoleId()) || hasRole(member, config.operatorRoleId);
 }
 
-/** シフト表に並べる開催日（直近から SHIFT_WEEKS 回分）。 */
-export function shiftDates(from: Date = new Date()): string[] {
-  return upcomingMeetupDates(Math.min(config.shiftWeeks, MAX_BUTTONS), from);
-}
-
-/** その日が開催曜日か。シフトは開催曜日にだけ登録する。 */
+/** その日が開催曜日か。 */
 export function isMeetupDate(date: string): boolean {
   return parseDateKey(date)?.getDay() === config.meetupWeekday;
 }
@@ -49,22 +48,43 @@ export function shiftHostOn(date: string): string | null {
   return shiftStore.get(date)?.userId ?? null;
 }
 
+/** シフト表に出す開催日。希望を募集している日のうち、今日以降のもの（早い順、ボタンの数まで）。 */
+export function boardDates(from: Date = new Date()): string[] {
+  const today = formatDateKey(from);
+  return shiftStore.openDates().filter(date => date >= today).slice(0, MAX_BOARD_DATES);
+}
+
+/** シフトの知らせを送るチャンネル。SHIFT_CHANNEL_ID（未設定なら運営チャンネル）。 */
+export async function shiftChannel(client: Client): Promise<TextChannel | null> {
+  const channelId = config.shiftChannelId || config.operationsChannelId;
+  return await client.channels.fetch(channelId) as TextChannel | null;
+}
+
 /**
- * シフト表のメッセージ。日付ごとのボタンで、スタッフが自分を入れたり外したりする。
- * 表を出すたびに担当へ通知が飛ばないよう、メンションは表示だけにする。
+ * シフト表のメッセージ。日付ごとに担当か希望者を並べ、スタッフは日付のボタンで自分の希望を入れたり外したりする。
+ * 表を出すたびに通知が飛ばないよう、メンションは表示だけにする。
  */
-export function shiftBoard(from: Date = new Date(), heading = '📅 **主催のシフト**') {
-  const dates = shiftDates(from);
+export function shiftBoard(from: Date = new Date(), heading = '📅 **主催のシフト**（希望を募集中）') {
+  const dates = boardDates(from);
+  if (dates.length === 0) {
+    return { content: `${heading}\nいま希望を募集している日程はありません。`, components: [], allowedMentions: { parse: [] } };
+  }
+  const mention = (userId: string) => `<@${userId}>`;
   const lines = dates.map(date => {
     const host = shiftHostOn(date);
-    return `・${formatMeetupDate(date)}　${host ? `<@${host}>` : '未定'}`;
+    const wishes = shiftStore.wishesOn(date);
+    if (host) return `・${formatMeetupDate(date)}　担当: ${mention(host)}`;
+    return `・${formatMeetupDate(date)}　希望: ${wishes.length ? wishes.map(mention).join(' ') : 'まだいません'}`;
   });
   const buttons = dates.map(date => {
-    const taken = shiftHostOn(date) !== null;
+    const decided = shiftHostOn(date) !== null;
+    const count = shiftStore.wishesOn(date).length;
     return new ButtonBuilder()
       .setCustomId(buildCustomId(SHIFT_TOGGLE_BUTTON, date))
-      .setLabel(`${formatShortDate(date)} ${taken ? '外れる' : '入る'}`)
-      .setStyle(taken ? ButtonStyle.Secondary : ButtonStyle.Primary);
+      .setLabel(decided ? `${formatShortDate(date)} 決定` : `${formatShortDate(date)} 希望${count ? `（${count}）` : ''}`)
+      .setStyle(decided ? ButtonStyle.Secondary : ButtonStyle.Primary)
+      // 担当が決まった日は、もう希望を受け付けない
+      .setDisabled(decided);
   });
   const rows: ActionRowBuilder<ButtonBuilder>[] = [];
   for (let i = 0; i < buttons.length; i += BUTTONS_PER_ROW) {
@@ -75,10 +95,37 @@ export function shiftBoard(from: Date = new Date(), heading = '📅 **主催の�
       heading,
       ...lines,
       '',
-      '日付のボタンで、その日の担当に入ります。自分が入っている日のボタンを押すと外れます。',
-      '担当がいない日は、いつもどおり主催が進行します。',
+      '入れる日のボタンを押すと希望が入り、もう一度押すと外れます。',
+      '担当は主催が希望の中から決めて、ここでお知らせします。担当がいない日は、いつもどおり主催が進行します。',
     ].join('\n'),
     components: rows,
     allowedMentions: { parse: [] },
   };
+}
+
+/** シフト表をシフトのチャンネルに出して、最後に出した表として控える。 */
+export async function postBoard(client: Client, heading?: string, mentionRoles: string[] = []): Promise<void> {
+  const channel = await shiftChannel(client);
+  if (!channel) throw new Error('シフトの知らせを送るチャンネルを取得できません');
+  const board = shiftBoard(new Date(), heading);
+  const message = await channel.send({ ...board, allowedMentions: { roles: mentionRoles } });
+  shiftStore.board = { channelId: channel.id, messageId: message.id };
+}
+
+/**
+ * 最後に出したシフト表を、今の担当と希望で描き直す（管理画面での承認や /shift set の後に呼ぶ）。
+ * 表が消されているなどで直せなくても、担当や希望そのものは変わっているので、ログに残すだけにする。
+ */
+export async function refreshBoard(client: Client): Promise<void> {
+  const ref = shiftStore.board;
+  if (!ref) return;
+  try {
+    const channel = await client.channels.fetch(ref.channelId) as TextChannel | null;
+    const message = await channel?.messages.fetch(ref.messageId);
+    // 見出し（募集を出したときの 1 行目）は、出したときのまま残す
+    const heading = message?.content.split('\n')[0];
+    await message?.edit(shiftBoard(new Date(), heading));
+  } catch (error) {
+    console.error('シフト表を描き直せませんでした:', error);
+  }
 }
