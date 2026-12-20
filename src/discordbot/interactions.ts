@@ -5,6 +5,7 @@ import {
   ModalSubmitInteraction,
   StringSelectMenuInteraction,
 } from 'discord.js';
+import type { AdminWebHandler } from './shared/admin-web';
 
 /**
  * customId のルーティング。
@@ -97,6 +98,8 @@ export interface BotFeature {
   buttons?: Record<string, InteractionHandler<ButtonInteraction>>;
   modals?: Record<string, InteractionHandler<ModalSubmitInteraction>>;
   selects?: Record<string, InteractionHandler<StringSelectMenuInteraction>>;
+  /** 運営の管理画面（Web）に出す、この機能の画面と API（shared/admin-web.ts）。 */
+  web?: AdminWebHandler;
   /** 起動して Discord につながったときに一度だけ呼ぶ処理。 */
   onReady?: (client: Client<true>) => Promise<void>;
 }

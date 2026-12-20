@@ -1,7 +1,7 @@
-import { ButtonInteraction, ChatInputCommandInteraction, SlashCommandBuilder } from 'discord.js';
+import { ButtonInteraction, ChatInputCommandInteraction, GuildMember, SlashCommandBuilder } from 'discord.js';
 import { requireOperatorRole } from '../../../shared/interaction';
 import { formatDateKey, formatMeetupDate, nextDateKeyForMonthDay, parseDateKey } from '../../../shared/meetup-dates';
-import { isMeetupDate, memberIsStaff, shiftBoard } from '../shift';
+import { isMeetupDate, memberIsStaff, refreshBoard, shiftBoard, shiftHostOn } from '../shift';
 import { shiftStore } from '../store';
 
 const DATE_HINT = '開催日（例: 12/25 または 2026-12-25）';
@@ -11,10 +11,10 @@ export const shiftCommand = new SlashCommandBuilder()
   .setDescription('主催のシフト（その開催日に進行を担当するスタッフ）')
   .addSubcommand(sub => sub
     .setName('board')
-    .setDescription('シフト表を出します。日付のボタンで、スタッフが自分を入れたり外したりできます'))
+    .setDescription('シフト表を出します。日付のボタンで、スタッフが入れる日に希望を出せます'))
   .addSubcommand(sub => sub
     .setName('set')
-    .setDescription('その日の担当を決めます（運営だけ。先に入っている人がいれば入れ替えます）')
+    .setDescription('希望を待たずに、その日の担当を決めます（運営だけ。先に決まっている人がいれば入れ替えます）')
     .addStringOption(option => option.setName('date').setDescription(DATE_HINT).setRequired(true))
     .addUserOption(option => option.setName('user').setDescription('担当するスタッフ').setRequired(true)))
   .addSubcommand(sub => sub
@@ -35,6 +35,13 @@ export function resolveShiftDate(input: string, now: Date = new Date()): { date:
   return { date };
 }
 
+/** 押した人の表示名（サーバーでの名前。無ければアカウントの名前）。管理画面に名前で出すために控える。 */
+function displayNameOf(interaction: ButtonInteraction): string {
+  const member = interaction.member;
+  const nick = member instanceof GuildMember ? member.displayName : member?.nick;
+  return nick ?? interaction.user.globalName ?? interaction.user.username;
+}
+
 export async function handleShiftCommand(interaction: ChatInputCommandInteraction) {
   const sub = interaction.options.getSubcommand();
 
@@ -43,7 +50,9 @@ export async function handleShiftCommand(interaction: ChatInputCommandInteractio
       await interaction.reply({ content: '❌ シフト表は、スタッフのロールが付いている人だけが出せます。', ephemeral: true });
       return;
     }
-    await interaction.reply(shiftBoard());
+    // 出した表を、最後に出したシフト表として控える（承認されたら、この表に反映する）
+    const message = await interaction.reply({ ...shiftBoard(), fetchReply: true });
+    shiftStore.board = { channelId: message.channelId, messageId: message.id };
     return;
   }
 
@@ -67,11 +76,13 @@ export async function handleShiftCommand(interaction: ChatInputCommandInteractio
     }
     const previous = shiftStore.get(date);
     shiftStore.set(date, user.id, interaction.user.id);
+    shiftStore.rememberName(user.id, user.globalName ?? user.username);
     const replaced = previous && previous.userId !== user.id ? `（<@${previous.userId}> さんから入れ替え）` : '';
     await interaction.reply({
       content: `✅ ${formatMeetupDate(date)} の主催の担当を <@${user.id}> さんにしました${replaced}。`,
       allowedMentions: { users: [user.id] },
     });
+    await refreshBoard(interaction.client);
     return;
   }
 
@@ -85,35 +96,37 @@ export async function handleShiftCommand(interaction: ChatInputCommandInteractio
     content: `✅ ${formatMeetupDate(date)} の主催の担当（<@${previous!.userId}> さん）を外しました。`,
     allowedMentions: { users: [previous!.userId] },
   });
+  await refreshBoard(interaction.client);
 }
 
-/** シフト表の日付のボタン。空いていれば自分が入り、自分が入っていれば外れる。ほかの人が入っている日は変えない。 */
+/**
+ * シフト表の日付のボタン。押した人の、その日の希望を入れる・外す。担当を決めるのは主催（管理画面での承認）で、
+ * ここでは決まらない。募集していない日・過ぎた日・担当が決まった日は受け付けない。
+ */
 export async function handleShiftToggleButton(interaction: ButtonInteraction, args: string[]) {
   const [date = ''] = args;
   if (!memberIsStaff(interaction.member)) {
-    await interaction.reply({ content: '❌ シフトに入れるのは、スタッフのロールが付いている人だけです。', ephemeral: true });
+    await interaction.reply({ content: '❌ 希望を出せるのは、スタッフのロールが付いている人だけです。', ephemeral: true });
     return;
   }
-  if (!parseDateKey(date) || date < formatDateKey(new Date())) {
-    await interaction.reply({ content: 'ℹ️ この日はもう過ぎています。`/shift board` で新しいシフト表を出してください。', ephemeral: true });
+  if (!parseDateKey(date) || date < formatDateKey(new Date()) || !shiftStore.isOpen(date)) {
+    await interaction.reply({ content: 'ℹ️ この日は、いま希望を募集していません。`/shift board` で新しいシフト表を出してください。', ephemeral: true });
     return;
   }
-
-  const current = shiftStore.get(date);
-  if (current && current.userId !== interaction.user.id) {
+  const host = shiftHostOn(date);
+  if (host) {
     await interaction.reply({
-      content: `ℹ️ ${formatMeetupDate(date)} は <@${current.userId}> さんが担当です。`
-        + '代わるときは、本人に外れてもらうか、運営に `/shift set` で入れ替えてもらってください。',
+      content: host === interaction.user.id
+        ? `ℹ️ ${formatMeetupDate(date)} は、あなたが担当に決まっています。都合が悪くなったら、主催に連絡してください。`
+        : `ℹ️ ${formatMeetupDate(date)} は、<@${host}> さんが担当に決まっています。`,
       ephemeral: true,
       allowedMentions: { parse: [] },
     });
     return;
   }
-  if (current) {
-    shiftStore.clear(date);
-  } else {
-    shiftStore.set(date, interaction.user.id, interaction.user.id);
-  }
-  // 押されたシフト表を、今の担当で描き直す
-  await interaction.update(shiftBoard());
+
+  shiftStore.toggleWish(date, interaction.user.id);
+  shiftStore.rememberName(interaction.user.id, displayNameOf(interaction));
+  // 押されたシフト表を、今の希望で描き直す。見出し（募集を出したときの 1 行目）はそのまま残す
+  await interaction.update(shiftBoard(new Date(), interaction.message.content.split('\n')[0]));
 }

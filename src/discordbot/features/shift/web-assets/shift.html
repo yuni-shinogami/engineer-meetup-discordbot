@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>主催のシフト</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --text: #1f2328; --muted: #656d76; --line: #d8dee4;
+  --accent: #0969da; --accent-text: #ffffff; --soft: #0969da14; --warn: #9a6700; --warn-bg: #fff8c5;
+  --danger: #cf222e; --ok: #1a7f37;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --card: #161b22; --text: #e6edf3; --muted: #8d96a0; --line: #30363d;
+    --accent: #2f81f7; --accent-text: #ffffff; --soft: #2f81f722; --warn: #d29922; --warn-bg: #3a2f0b;
+    --danger: #f85149; --ok: #3fb950;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; line-height: 1.6; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 1.15rem; margin: 0; }
+header nav { display: flex; gap: 12px; font-size: .9rem; }
+header nav a { color: var(--muted); text-decoration: none; }
+header nav a.here { color: var(--text); font-weight: 600; }
+header .me { color: var(--muted); font-size: .8rem; margin-left: auto; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+h2 { font-size: 1rem; margin: 0 0 4px; }
+.sub { color: var(--muted); font-size: .85rem; margin: 0 0 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.day { border-top: 1px solid var(--line); padding: 12px 0; }
+.day:first-of-type { border-top: 0; padding-top: 0; }
+.day .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.day .when { font-weight: 600; }
+.badge { font-size: .72rem; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge.good { color: var(--ok); border-color: var(--ok); }
+.badge.wait { color: var(--warn); border-color: var(--warn); }
+.day .spacer { flex: 1; }
+.day .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: .95rem; }
+.day .line .l { color: var(--muted); font-size: .85rem; min-width: 3.5em; }
+.empty { color: var(--muted); font-size: .9rem; }
+button { font: inherit; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 5px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+button.small { font-size: .8rem; padding: 2px 8px; color: var(--muted); }
+button.danger { color: var(--danger); border-color: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+label { display: block; font-size: .85rem; color: var(--muted); margin: 12px 0 4px; }
+input[type="date"] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.check { display: flex; align-items: center; gap: 6px; font-size: .95rem; color: var(--text); margin: 2px 0; }
+.error { background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 6px; padding: 8px 12px; margin: 12px 0; white-space: pre-wrap; }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px; font-size: .9rem; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>主催のシフト</h1>
+  <nav><a href="./">告知</a><a href="shift" class="here">シフト</a></nav>
+  <span class="me" id="me"></span>
+</header>
+<main>
+  <section class="card">
+    <h2>担当を決める</h2>
+    <p class="sub">スタッフが Discord のシフト表で出した希望です。名前のボタンを押すと、その人がその日の担当に決まり、Discord で本人に知らせます。担当がいない日は、いつもどおり主催が進行します。</p>
+    <div class="error" id="error" hidden></div>
+    <div id="days"></div>
+  </section>
+
+  <section class="card">
+    <h2>希望を募集する</h2>
+    <p class="sub">期間を決めて、Discord にシフト表を出します。スタッフは、入れる日のボタンを押して希望を出します。</p>
+    <div class="row">
+      <div><label for="from">いつから</label><input type="date" id="from"></div>
+      <div><label for="to">いつまで</label><input type="date" id="to"></div>
+    </div>
+    <label>募集する日（休みの日はチェックを外します）</label>
+    <div id="candidates"></div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="mention" checked> スタッフのロールにメンションする</label>
+    <div class="error" id="recruit-error" hidden></div>
+    <p style="margin:12px 0 0"><button class="primary" id="recruit"></button></p>
+  </section>
+</main>
+<div id="toast" hidden></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
+const pad = n => String(n).padStart(2, '0');
+const key = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const label = k => { const d = parse(k); return `${d.getMonth() + 1}月${d.getDate()}日(${WEEKDAYS[d.getDay()]})`; };
+
+let S = null;
+// 取り消せない操作（担当を外す・募集をやめる・募集を出す）は 2 回押す。1 回目に押したボタンの名前を覚える
+let armed = null;
+// 募集から外した日（休みなど）。画面を描き直しても、外したままにする
+const skipped = new Set();
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-Admin-Web': '1' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `失敗しました (${res.status})`);
+  return data;
+}
+
+function toast(message) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { $('toast').hidden = true; }, 3500);
+}
+
+function showError(id, error) {
+  $(id).textContent = error.message || String(error);
+  $(id).hidden = false;
+}
+
+function renderDays() {
+  $('days').innerHTML = S.dates.length ? S.dates.map(d => {
+    const status = d.host ? '<span class="badge good">担当が決まっています</span>'
+      : d.wishes.length ? '<span class="badge wait">承認待ち</span>'
+      : d.open ? '<span class="badge">希望を募集中</span>' : '';
+    const closed = d.open ? '' : '<span class="badge">募集していません</span>';
+    const closeKey = `close:${d.date}`, clearKey = `unapprove:${d.date}`;
+    const host = d.host
+      ? `<strong>${esc(d.host.name)}</strong> <button class="small danger" data-act="unapprove" data-date="${d.date}">${armed === clearKey ? 'もう一度押すと外します' : '担当を外す'}</button>`
+      : '<span class="empty">まだ決まっていません</span>';
+    const others = d.wishes.filter(w => !d.host || w.id !== d.host.id);
+    const wishes = others.length
+      ? others.map(w => `<button data-act="approve" data-date="${d.date}" data-user="${esc(w.id)}">${esc(w.name)} さん${d.host ? 'に入れ替える' : 'に決める'}</button>`).join('')
+      : `<span class="empty">${d.host && d.wishes.length ? 'ほかに希望はありません' : '希望はまだ出ていません'}</span>`;
+    return `<div class="day">
+      <div class="top"><span class="when">${esc(d.label)}</span>${status}${closed}<span class="spacer"></span>
+        ${d.open ? `<button class="small" data-act="close" data-date="${d.date}">${armed === closeKey ? 'もう一度押すとやめます' : 'この日の募集をやめる'}</button>` : ''}</div>
+      <div class="line"><span class="l">担当</span>${host}</div>
+      <div class="line"><span class="l">希望</span>${wishes}</div>
+    </div>`;
+  }).join('') : '<p class="empty">募集している日も、決まっている担当もありません。右の「希望を募集する」から始めます。</p>';
+}
+
+// 期間の中の開催曜日を並べる。もう募集している日は、チェックを入れたまま変えられないようにする
+function renderCandidates() {
+  const from = $('from').value, to = $('to').value;
+  const open = new Set(S.dates.filter(d => d.open).map(d => d.date));
+  const dates = [];
+  if (from && to && from <= to) {
+    const cursor = parse(from);
+    cursor.setDate(cursor.getDate() + (S.weekday - cursor.getDay() + 7) % 7);
+    while (key(cursor) <= to && dates.length < 60) { dates.push(key(cursor)); cursor.setDate(cursor.getDate() + 7); }
+  }
+  const usable = dates.filter(d => d >= S.today);
+  $('candidates').innerHTML = usable.length ? usable.map(d => open.has(d)
+    ? `<label class="check"><input type="checkbox" checked disabled> ${esc(label(d))} <span class="badge">募集中</span></label>`
+    : `<label class="check"><input type="checkbox" class="cand" value="${d}"${skipped.has(d) ? '' : ' checked'}> ${esc(label(d))}</label>`).join('')
+    : '<p class="empty">この期間に、これからの開催日はありません。</p>';
+  renderRecruit();
+}
+
+const picked = () => [...document.querySelectorAll('.cand:checked')].map(el => el.value);
+
+function renderRecruit() {
+  const n = picked().length;
+  $('recruit').disabled = n === 0;
+  $('recruit').textContent = armed === 'recruit' ? `もう一度押すと、Discord にシフト表を出します（${n} 日）` : `この ${n} 日で希望を募集する`;
+}
+
+function render() {
+  $('me').textContent = S.me;
+  renderDays();
+  renderCandidates();
+}
+
+async function load() {
+  S = await api('GET', 'api/shift');
+  if (!$('from').value) {
+    // 初めは、次の開催日から既定の回数ぶん
+    const first = parse(S.today);
+    first.setDate(first.getDate() + (S.weekday - first.getDay() + 7) % 7);
+    const last = new Date(first);
+    last.setDate(last.getDate() + 7 * (S.defaultCount - 1));
+    $('from').value = key(first);
+    $('to').value = key(last);
+  }
+  render();
+}
+
+async function act(errorId, work) {
+  $(errorId).hidden = true;
+  try { await work(); } catch (error) { showError(errorId, error); }
+}
+
+$('days').addEventListener('click', event => {
+  const el = event.target.closest('button[data-act]');
+  if (!el) return;
+  const { act: action, date, user } = el.dataset;
+  // 担当を決めるのは、すぐにやり直せる（外す・入れ替える）ので 1 回で進める
+  if (action !== 'approve' && armed !== `${action}:${date}`) { armed = `${action}:${date}`; renderDays(); return; }
+  armed = null;
+  act('error', async () => {
+    el.disabled = true;
+    S = await api('POST', `api/shift/${action}`, { date, userId: user });
+    render();
+    toast({ approve: '担当を決めて、Discord で知らせました。', unapprove: '担当を外して、Discord で知らせました。', close: 'この日の募集をやめました。' }[action]);
+    if (S.warning) showError('error', new Error(S.warning));
+  });
+});
+
+for (const id of ['from', 'to']) $(id).addEventListener('change', () => { armed = null; renderCandidates(); });
+$('candidates').addEventListener('change', event => {
+  if (event.target.classList.contains('cand')) skipped[event.target.checked ? 'delete' : 'add'](event.target.value);
+  armed = null;
+  renderRecruit();
+});
+
+$('recruit').onclick = () => {
+  if (armed !== 'recruit') { armed = 'recruit'; renderRecruit(); return; }
+  armed = null;
+  act('recruit-error', async () => {
+    $('recruit').disabled = true;
+    S = await api('POST', 'api/shift/recruit', { dates: picked(), mention: $('mention').checked });
+    render();
+    toast('Discord にシフト表を出しました。');
+  }).finally(renderRecruit);
+};
+
+// スタッフが出した希望を取り込む
+setInterval(() => { if (!document.hidden && !armed) load().catch(() => {}); }, 30000);
+load().catch(error => showError('error', error));
+</script>
+</body>
+</html>

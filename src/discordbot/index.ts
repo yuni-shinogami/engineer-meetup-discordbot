@@ -12,6 +12,7 @@ import { shiftFeature } from './features/shift/index';
 import { noticeFeature } from './features/notice/index';
 import { adminFeature } from './features/admin/index';
 import { registerCommands } from './register-commands';
+import { startAdminWeb } from './shared/admin-web';
 
 /**
  * Bot の機能（features/）。コマンド・ボタン・モーダル・セレクトと起動時の処理は、すべてここから登録する。
@@ -47,6 +48,8 @@ client.once('ready', async (c) => {
       console.error('起動時の処理に失敗しました:', error);
     }
   }
+  // 運営の管理画面（設定しているときだけ）。画面と API は、各機能が持っている
+  startAdminWeb(c, FEATURES.flatMap(feature => (feature.web ? [feature.web] : [])));
 });
 
 client.on('interactionCreate', async (interaction: Interaction) => {

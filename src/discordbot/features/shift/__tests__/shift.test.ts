@@ -2,40 +2,33 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
 
 const mocks = vi.hoisted(() => ({
-  shifts: new Map<string, { userId: string; assignedBy: string; assignedAt: string }>(),
   config: {
     staffRoleId: 'role-staff',
     operatorRoleId: 'role-op',
-    shiftWeeks: 3,
     meetupWeekday: 5,
     ltDateCandidates: 8,
+    shiftChannelId: '',
+    operationsChannelId: 'ch-ops',
   },
 }));
 
 vi.mock('../../../config', () => ({ config: mocks.config }));
-vi.mock('../store', () => ({
-  shiftStore: {
-    get: (date: string) => mocks.shifts.get(date),
-    set: (date: string, userId: string, assignedBy: string) => {
-      const shift = { userId, assignedBy, assignedAt: 't' };
-      mocks.shifts.set(date, shift);
-      return shift;
-    },
-    clear: (date: string) => mocks.shifts.delete(date),
-  },
-}));
+vi.mock('../store', async () => ({ shiftStore: (await import('./fake-store')).fakeStore }));
 
 import { handleShiftCommand, handleShiftToggleButton, resolveShiftDate } from '../commands/shift';
 import { memberIsStaff, shiftBoard, shiftHostOn } from '../shift';
+import { fakeStore } from './fake-store';
 
-type Board = { content: string; components: { toJSON(): { components: { custom_id: string; label: string }[] } }[] };
+type Board = { content: string; components: { toJSON(): { components: { custom_id: string; label: string; disabled?: boolean }[] } }[] };
 
-const labels = (board: Board) => board.components.flatMap(row => row.toJSON().components.map(c => c.label));
+const buttons = (board: Board) => board.components.flatMap(row => row.toJSON().components);
+const labels = (board: Board) => buttons(board).map(b => b.label);
 
-function button(userId: string, roles: string[]) {
+function button(userId: string, roles: string[], heading = '<@&role-staff> 📅 募集の見出し') {
   return {
-    user: { id: userId },
+    user: { id: userId, globalName: `${userId} の名前`, username: userId },
     member: { roles },
+    message: { content: `${heading}\n・前の内容` },
     reply: vi.fn().mockResolvedValue(undefined),
     update: vi.fn().mockResolvedValue(undefined),
   } as unknown as ButtonInteraction & { reply: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
@@ -45,22 +38,24 @@ function command(sub: string, roles: string[], options: { date?: string; user?: 
   return {
     user: { id: 'operator' },
     member: { roles },
+    client: { channels: { fetch: vi.fn() } },
     options: {
       getSubcommand: () => sub,
       getString: () => options.date ?? '',
-      getUser: () => ({ id: options.user ?? '' }),
+      getUser: () => ({ id: options.user ?? '', globalName: `${options.user} の名前`, username: options.user ?? '' }),
       getMember: () => ({ roles: options.userRoles ?? [] }),
     },
-    reply: vi.fn().mockResolvedValue(undefined),
+    reply: vi.fn().mockResolvedValue({ channelId: 'ch-here', id: 'msg-board' }),
   } as unknown as ChatInputCommandInteraction & { reply: ReturnType<typeof vi.fn> };
 }
 
 beforeEach(() => {
-  mocks.shifts.clear();
+  fakeStore.reset();
   mocks.config.staffRoleId = 'role-staff';
   vi.useFakeTimers();
-  // 2026-12-21 は月曜。直近の開催日は 12/25・1/1・1/8
+  // 2026-12-21 は月曜
   vi.setSystemTime(new Date(2026, 11, 21, 10, 0));
+  fakeStore.addOpenDates(['2026-12-25', '2027-01-08', '2027-01-15']);
 });
 
 afterEach(() => {
@@ -83,58 +78,77 @@ describe('スタッフかどうか', () => {
 });
 
 describe('シフト表', () => {
-  it('直近の開催日を並べ、担当がいる日は担当を、いない日は未定と出す', () => {
-    mocks.shifts.set('2027-01-01', { userId: 'u1', assignedBy: 'u1', assignedAt: 't' });
+  it('募集している日を並べ、担当が決まった日は担当を、ほかの日は希望者を出す', () => {
+    fakeStore.toggleWish('2026-12-25', 'u1');
+    fakeStore.toggleWish('2026-12-25', 'u2');
+    fakeStore.toggleWish('2027-01-08', 'u1');
+    fakeStore.set('2027-01-08', 'u1', 'owner');
     const board = shiftBoard() as unknown as Board;
-    expect(board.content).toContain('・12月25日(金)　未定');
-    expect(board.content).toContain('・1月1日(金)　<@u1>');
-    expect(board.content).toContain('・1月8日(金)　未定');
-    expect(labels(board)).toEqual(['12/25 入る', '1/1 外れる', '1/8 入る']);
-    expect(board.components[0]!.toJSON().components[0]!.custom_id).toBe('shift:toggle:2026-12-25');
+    expect(board.content).toContain('・12月25日(金)　希望: <@u1> <@u2>');
+    expect(board.content).toContain('・1月8日(金)　担当: <@u1>');
+    expect(board.content).toContain('・1月15日(金)　希望: まだいません');
+    expect(labels(board)).toEqual(['12/25 希望（2）', '1/8 決定', '1/15 希望']);
+    // 担当が決まった日は、もう押せない
+    expect(buttons(board).map(b => Boolean(b.disabled))).toEqual([false, true, false]);
+    expect(buttons(board)[0]!.custom_id).toBe('shift:toggle:2026-12-25');
   });
 
-  it('表を出しても担当に通知が飛ばないようにする', () => {
+  it('過ぎた日は出さない。募集している日が無ければ、そう出す', () => {
+    fakeStore.addOpenDates(['2026-12-18']);
+    expect(labels(shiftBoard() as unknown as Board)).toHaveLength(3);
+    fakeStore.reset();
+    const board = shiftBoard();
+    expect(board.content).toContain('いま希望を募集している日程はありません。');
+    expect(board.components).toEqual([]);
+  });
+
+  it('表を出しても、担当や希望者に通知が飛ばないようにする', () => {
     expect(shiftBoard().allowedMentions).toEqual({ parse: [] });
   });
 });
 
 describe('シフト表のボタン', () => {
-  it('空いている日を押すと自分が入り、表を描き直す', async () => {
+  it('押すと希望が入り（担当には決まらない）、名前を控えて、見出しを残したまま表を描き直す', async () => {
     const i = button('u1', ['role-staff']);
     await handleShiftToggleButton(i, ['2026-12-25']);
-    expect(shiftHostOn('2026-12-25')).toBe('u1');
-    expect((i.update.mock.calls[0]![0] as Board).content).toContain('・12月25日(金)　<@u1>');
-  });
-
-  it('自分が入っている日を押すと外れる', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1', assignedBy: 'u1', assignedAt: 't' });
-    const i = button('u1', ['role-staff']);
-    await handleShiftToggleButton(i, ['2026-12-25']);
+    expect(fakeStore.wishesOn('2026-12-25')).toEqual(['u1']);
     expect(shiftHostOn('2026-12-25')).toBeNull();
-    expect(i.update).toHaveBeenCalledTimes(1);
+    expect(fakeStore.nameOf('u1')).toBe('u1 の名前');
+    const updated = i.update.mock.calls[0]![0] as Board;
+    expect(updated.content.split('\n')[0]).toBe('<@&role-staff> 📅 募集の見出し');
+    expect(updated.content).toContain('・12月25日(金)　希望: <@u1>');
   });
 
-  it('ほかの人が入っている日は変えず、本人にだけ知らせる', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1', assignedBy: 'u1', assignedAt: 't' });
+  it('同じ日に何人でも希望を出せ、もう一度押すと自分の希望だけ外れる', async () => {
+    await handleShiftToggleButton(button('u1', ['role-staff']), ['2026-12-25']);
+    await handleShiftToggleButton(button('u2', ['role-op']), ['2026-12-25']);
+    expect(fakeStore.wishesOn('2026-12-25')).toEqual(['u1', 'u2']);
+    await handleShiftToggleButton(button('u1', ['role-staff']), ['2026-12-25']);
+    expect(fakeStore.wishesOn('2026-12-25')).toEqual(['u2']);
+  });
+
+  it('スタッフでない人・募集していない日・過ぎた日は受け付けない', async () => {
+    const outsider = button('u3', ['other']);
+    await handleShiftToggleButton(outsider, ['2026-12-25']);
+    const closed = button('u1', ['role-staff']);
+    await handleShiftToggleButton(closed, ['2027-01-22']);
+    fakeStore.addOpenDates(['2026-12-18']);
+    const past = button('u1', ['role-staff']);
+    await handleShiftToggleButton(past, ['2026-12-18']);
+    for (const i of [outsider, closed, past]) {
+      expect(i.update).not.toHaveBeenCalled();
+      expect(i.reply.mock.calls[0]![0]).toMatchObject({ ephemeral: true });
+    }
+    expect(fakeStore.knownDates().every(date => fakeStore.wishesOn(date).length === 0)).toBe(true);
+  });
+
+  it('担当が決まった日は、希望を変えられない', async () => {
+    fakeStore.toggleWish('2026-12-25', 'u1');
+    fakeStore.set('2026-12-25', 'u1', 'owner');
     const i = button('u2', ['role-staff']);
     await handleShiftToggleButton(i, ['2026-12-25']);
-    expect(shiftHostOn('2026-12-25')).toBe('u1');
-    expect(i.update).not.toHaveBeenCalled();
+    expect(fakeStore.wishesOn('2026-12-25')).toEqual(['u1']);
     expect(i.reply.mock.calls[0]![0]).toMatchObject({ ephemeral: true });
-  });
-
-  it('スタッフでない人は入れない', async () => {
-    const i = button('u3', ['other']);
-    await handleShiftToggleButton(i, ['2026-12-25']);
-    expect(shiftHostOn('2026-12-25')).toBeNull();
-    expect(i.reply.mock.calls[0]![0]).toMatchObject({ ephemeral: true });
-  });
-
-  it('過ぎた日のボタン（古いシフト表）は受け付けない', async () => {
-    const i = button('u1', ['role-staff']);
-    await handleShiftToggleButton(i, ['2026-12-18']);
-    expect(shiftHostOn('2026-12-18')).toBeNull();
-    expect(i.update).not.toHaveBeenCalled();
   });
 });
 
@@ -153,49 +167,41 @@ describe('日付の読み取り', () => {
 });
 
 describe('/shift', () => {
-  it('board はスタッフがシフト表を出せる', async () => {
+  it('board はスタッフがシフト表を出せ、出した表を最後のシフト表として控える', async () => {
     const i = command('board', ['role-staff']);
     await handleShiftCommand(i);
     expect(labels(i.reply.mock.calls[0]![0] as Board)).toHaveLength(3);
+    expect(fakeStore.board).toEqual({ channelId: 'ch-here', messageId: 'msg-board' });
   });
 
   it('board はスタッフでない人には出さない', async () => {
     const i = command('board', ['other']);
     await handleShiftCommand(i);
     expect(i.reply.mock.calls[0]![0]).toMatchObject({ ephemeral: true });
+    expect(fakeStore.board).toBeNull();
   });
 
-  it('set は運営がスタッフを担当にでき、先に入っていた人と入れ替える', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1', assignedBy: 'u1', assignedAt: 't' });
+  it('set は運営が希望を待たずに担当を決められ、先に決まっていた人と入れ替える', async () => {
+    fakeStore.set('2026-12-25', 'u1', 'owner');
     const i = command('set', ['role-op'], { date: '12/25', user: 'u2', userRoles: ['role-staff'] });
     await handleShiftCommand(i);
-    expect(mocks.shifts.get('2026-12-25')).toMatchObject({ userId: 'u2', assignedBy: 'operator' });
+    expect(fakeStore.get('2026-12-25')).toMatchObject({ userId: 'u2', assignedBy: 'operator' });
+    expect(fakeStore.nameOf('u2')).toBe('u2 の名前');
     expect((i.reply.mock.calls[0]![0] as { content: string }).content).toContain('<@u1> さんから入れ替え');
   });
 
-  it('set は運営ロールがない人には使わせない', async () => {
-    const i = command('set', ['role-staff'], { date: '12/25', user: 'u2', userRoles: ['role-staff'] });
-    await handleShiftCommand(i);
+  it('set は運営ロールがない人には使わせず、スタッフのロールがない人を担当にしない', async () => {
+    await handleShiftCommand(command('set', ['role-staff'], { date: '12/25', user: 'u2', userRoles: ['role-staff'] }));
+    await handleShiftCommand(command('set', ['role-op'], { date: '12/25', user: 'u9', userRoles: ['other'] }));
     expect(shiftHostOn('2026-12-25')).toBeNull();
   });
 
-  it('set はスタッフのロールがない人を担当にしない', async () => {
-    const i = command('set', ['role-op'], { date: '12/25', user: 'u9', userRoles: ['other'] });
-    await handleShiftCommand(i);
+  it('clear は運営がその日の担当を外せる。担当がいない日なら、そう知らせる', async () => {
+    fakeStore.set('2026-12-25', 'u1', 'owner');
+    await handleShiftCommand(command('clear', ['role-op'], { date: '2026-12-25' }));
     expect(shiftHostOn('2026-12-25')).toBeNull();
-    expect(i.reply.mock.calls[0]![0]).toMatchObject({ ephemeral: true });
-  });
-
-  it('clear は運営がその日の担当を外せる', async () => {
-    mocks.shifts.set('2026-12-25', { userId: 'u1', assignedBy: 'u1', assignedAt: 't' });
-    const i = command('clear', ['role-op'], { date: '2026-12-25' });
-    await handleShiftCommand(i);
-    expect(shiftHostOn('2026-12-25')).toBeNull();
-  });
-
-  it('clear は担当がいない日なら、そう知らせる', async () => {
-    const i = command('clear', ['role-op'], { date: '12/25' });
-    await handleShiftCommand(i);
-    expect(i.reply.mock.calls[0]![0]).toMatchObject({ ephemeral: true });
+    const again = command('clear', ['role-op'], { date: '12/25' });
+    await handleShiftCommand(again);
+    expect(again.reply.mock.calls[0]![0]).toMatchObject({ ephemeral: true });
   });
 });
