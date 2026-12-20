@@ -104,6 +104,7 @@ function stored(patch: Partial<Notice> = {}): Notice {
       text: '本文',
       xText: null,
       vrchatTitle: null,
+      vrchatText: null,
       targets: ['x', 'discord'],
       mention: true,
       vrchatNotify: true,

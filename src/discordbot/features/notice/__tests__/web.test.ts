@@ -72,6 +72,7 @@ function stored(patch: Partial<Notice> = {}): Notice {
     text: '本文',
     xText: null,
     vrchatTitle: null,
+    vrchatText: null,
     targets: ['x'],
     mention: true,
     vrchatNotify: true,
@@ -127,6 +128,7 @@ describe('予約する', () => {
       text: '年末のお知らせ',
       xText: null,
       vrchatTitle: null,
+      vrchatText: null,
       mention: true,
       vrchatNotify: false,
       imagePath: null,
@@ -239,5 +241,14 @@ describe('テストで今すぐ出す', () => {
     const res = await post('api/notices/test', valid({ targets: ['x'], text: 'あ'.repeat(141) }));
     expect(res.status).toBe(400);
     expect(mocks.postNoticeTest).not.toHaveBeenCalled();
+  });
+});
+
+describe('VRChat グループ用の本文', () => {
+  it('画面から送ると予約に入り、空なら入れない', async () => {
+    await post('api/notices', valid({ targets: ['vrchat'], vrchatText: 'VRChat の本文' }));
+    expect(mocks.notices.get('abc123')?.vrchatText).toBe('VRChat の本文');
+    await post('api/notices/abc123', valid({ targets: ['vrchat'], vrchatText: '  ' }), WRITE, 'PUT');
+    expect(mocks.notices.get('abc123')?.vrchatText).toBeNull();
   });
 });

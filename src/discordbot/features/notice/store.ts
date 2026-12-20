@@ -51,7 +51,9 @@ export class NoticeStore {
     if (!fs.existsSync(this.storePath)) return { notices: [] };
     try {
       const parsed = JSON.parse(fs.readFileSync(this.storePath, 'utf-8')) as Partial<NoticeStoreData>;
-      return { notices: Array.isArray(parsed.notices) ? parsed.notices : [] };
+      const notices = Array.isArray(parsed.notices) ? parsed.notices : [];
+      // VRChat グループ用の本文を足す前に予約したレコードには、その項目が無い
+      return { notices: notices.map(notice => ({ ...notice, vrchatText: notice.vrchatText ?? null })) };
     } catch (e) {
       console.error('Failed to load notice store:', e);
       return { notices: [] };

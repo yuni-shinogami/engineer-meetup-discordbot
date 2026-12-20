@@ -78,6 +78,7 @@ function readContent(body: Record<string, unknown>) {
   const fields = {
     text: text(body['text']),
     xText: text(body['xText']) || null,
+    vrchatText: text(body['vrchatText']) || null,
     vrchatTitle: text(body['vrchatTitle']) || null,
     targets: targets as NoticeTarget[],
     isProd: body['isProd'] === true,

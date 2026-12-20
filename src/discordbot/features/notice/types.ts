@@ -38,11 +38,13 @@ export interface Notice {
   isProd: boolean;
   /** 出す日時（ISO 形式） */
   at: string;
-  /** 本文。Discord と VRChat グループに出す。X 用の本文が無ければ X にも出す */
+  /** 本文。Discord に出す。X 用・VRChat グループ用の本文が無ければ、そこにも出す */
   text: string;
   /** X 用の本文。X は文字数の上限が短いので、分けて書けるようにしている */
   xText: string | null;
-  /** VRChat グループの掲示板のタイトル。無ければ本文の 1 行目を使う */
+  /** VRChat グループ用の本文。出し先ごとに文面を変えたいときに書く。無ければ本文を使う */
+  vrchatText: string | null;
+  /** VRChat グループの掲示板のタイトル。無ければ、VRChat グループに出す本文の 1 行目を使う */
   vrchatTitle: string | null;
   targets: NoticeTarget[];
   /** Discord でお知らせのロールにメンションするか */

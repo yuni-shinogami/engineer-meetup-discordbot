@@ -4,7 +4,7 @@ import { postLtGroupAnnouncement } from '../../../vrchat/postLtAnnouncement';
 import { postTweet, postTweetWithImage } from '../../../x/xBot';
 import { config } from '../../config';
 import { xPostUrl } from '../../shared/x-post-url';
-import { vrchatTitleOf, xTextOf } from './notice';
+import { vrchatTextOf, vrchatTitleOf, xTextOf } from './notice';
 import { noticeStore } from './store';
 import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './types';
 
@@ -14,7 +14,7 @@ import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './ty
  */
 
 /** 投稿に使う中身。予約したレコードのほか、まだ保存していない入力中の内容も渡せる。 */
-export type NoticeContent = Pick<Notice, 'isProd' | 'text' | 'xText' | 'vrchatTitle' | 'mention' | 'vrchatNotify' | 'imagePath'>;
+export type NoticeContent = Pick<Notice, 'isProd' | 'text' | 'xText' | 'vrchatText' | 'vrchatTitle' | 'mention' | 'vrchatNotify' | 'imagePath'>;
 
 function imageOf(notice: NoticeContent): string | null {
   return notice.imagePath && fs.existsSync(notice.imagePath) ? notice.imagePath : null;
@@ -51,7 +51,7 @@ async function postToVrchat(notice: NoticeContent): Promise<string> {
   const id = await postLtGroupAnnouncement({
     isProd: notice.isProd,
     title: vrchatTitleOf(notice),
-    body: notice.text,
+    body: vrchatTextOf(notice),
     sendNotification: notice.vrchatNotify,
   });
   return id || '投稿済み';

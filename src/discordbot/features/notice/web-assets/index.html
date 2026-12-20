@@ -47,7 +47,7 @@ button:disabled { opacity: .5; cursor: default; }
 label { display: block; font-size: .85rem; color: var(--muted); margin: 12px 0 4px; }
 input[type="datetime-local"], input[type="text"], textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 textarea { min-height: 12em; resize: vertical; }
-textarea#x-text { min-height: 5em; }
+textarea#x-text, textarea#vrchat-text { min-height: 5em; }
 .row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: .95rem; color: var(--text); margin: 0; }
 .count { font-size: .8rem; color: var(--muted); text-align: right; }
@@ -104,7 +104,7 @@ textarea#x-text { min-height: 5em; }
           <label class="check"><input type="radio" name="mode" id="m-test"> テスト（テスト用のアカウント・チャンネル・グループ）</label>
         </div>
 
-        <label for="text">本文（Discord・VRChat グループ。X 用の本文が空なら X にも）</label>
+        <label for="text">本文（Discord。X 用・VRChat グループ用の本文が空なら、そこにも出ます）</label>
         <textarea id="text"></textarea>
         <div class="count" id="text-count"></div>
 
@@ -115,6 +115,9 @@ textarea#x-text { min-height: 5em; }
         </div>
 
         <div id="vrchat-box">
+          <label for="vrchat-text">VRChat グループ用の本文（空なら本文と同じ）</label>
+          <textarea id="vrchat-text"></textarea>
+          <div class="count" id="vrchat-count"></div>
           <label for="vrchat-title">VRChat グループのタイトル（空なら本文の 1 行目）</label>
           <input type="text" id="vrchat-title">
           <div class="count" id="title-count"></div>
@@ -230,7 +233,7 @@ function defaultAt() {
 }
 
 function open(n) {
-  current = n || { id: null, status: 'scheduled', isProd: true, targets: ['x', 'discord', 'vrchat'], text: '', xText: null, vrchatTitle: null, mention: true, vrchatNotify: true, atLocal: defaultAt(), results: {}, hasImage: false };
+  current = n || { id: null, status: 'scheduled', isProd: true, targets: ['x', 'discord', 'vrchat'], text: '', xText: null, vrchatText: null, vrchatTitle: null, mention: true, vrchatNotify: true, atLocal: defaultAt(), results: {}, hasImage: false };
   image = { mode: current.hasImage ? 'keep' : 'none', dataUrl: null };
   cancelArmed = false;
   $('at').value = current.atLocal;
@@ -239,6 +242,7 @@ function open(n) {
   $('m-test').checked = !current.isProd;
   $('text').value = current.text;
   $('x-text').value = current.xText || '';
+  $('vrchat-text').value = current.vrchatText || '';
   $('vrchat-title').value = current.vrchatTitle || '';
   $('mention').checked = current.mention;
   $('vrchat-notify').checked = current.vrchatNotify;
@@ -266,6 +270,7 @@ function form() {
     isProd: $('m-prod').checked,
     text: $('text').value,
     xText: $('x-text').value,
+    vrchatText: $('vrchat-text').value,
     vrchatTitle: $('vrchat-title').value,
     mention: $('mention').checked,
     vrchatNotify: $('vrchat-notify').checked,
@@ -292,7 +297,9 @@ function refresh() {
   count($('text-count'), f.text.length, limits.text, ' 文字');
   const xText = f.xText.trim() || f.text.trim();
   count($('x-count'), weight(xText), limits.xWeight, '（日本語は 1 文字を 2 と数えます）');
-  const firstLine = (f.text.split('\n').find(l => l.trim()) || '').trim();
+  const vrchatText = f.vrchatText.trim() || f.text.trim();
+  count($('vrchat-count'), f.vrchatText.trim().length, limits.text, ' 文字');
+  const firstLine = (vrchatText.split('\n').find(l => l.trim()) || '').trim();
   const title = f.vrchatTitle.trim() || (firstLine.length > limits.vrchatTitle ? firstLine.slice(0, limits.vrchatTitle - 1) + '…' : firstLine);
   count($('title-count'), f.vrchatTitle.trim().length, limits.vrchatTitle, ' 文字');
 
@@ -307,7 +314,7 @@ function refresh() {
   const previews = [];
   if (has('x')) previews.push(`<div class="preview"><div class="to">X</div><div class="body">${xText ? esc(xText) : none}</div>${img}</div>`);
   if (has('discord')) previews.push(`<div class="preview"><div class="to">Discord のお知らせ</div><div class="body">${f.mention ? '<span class="mention">@お知らせのロール</span>\n' : ''}${f.text.trim() ? esc(f.text.trim()) : none}</div>${img}</div>`);
-  if (has('vrchat')) previews.push(`<div class="preview"><div class="to">VRChat グループ${f.vrchatNotify ? '（メンバーに通知）' : ''}</div><div class="title">${esc(title)}</div><div class="body">${f.text.trim() ? esc(f.text.trim()) : none}</div></div>`);
+  if (has('vrchat')) previews.push(`<div class="preview"><div class="to">VRChat グループ${f.vrchatNotify ? '（メンバーに通知）' : ''}</div><div class="title">${esc(title)}</div><div class="body">${vrchatText ? esc(vrchatText) : none}</div></div>`);
   $('previews').innerHTML = previews.join('') || '<p class="empty">出し先を選ぶと、ここに見え方が出ます。</p>';
   $('prod-note').textContent = !editable ? '' : f.isProd ? '本番のアカウント・チャンネル・グループに出ます。' : 'テスト用のアカウント・チャンネル・グループに出ます。本番には出ません。';
 
@@ -403,6 +410,7 @@ $('copy').onclick = () => {
   $('m-test').checked = !n.isProd;
   $('text').value = n.text;
   $('x-text').value = n.xText || '';
+  $('vrchat-text').value = n.vrchatText || '';
   $('vrchat-title').value = n.vrchatTitle || '';
   $('mention').checked = n.mention;
   $('vrchat-notify').checked = n.vrchatNotify;

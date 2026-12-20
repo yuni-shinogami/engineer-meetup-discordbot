@@ -53,15 +53,23 @@ export function xTextOf(notice: Pick<Notice, 'text' | 'xText'>): string {
   return notice.xText || notice.text;
 }
 
-/** VRChat グループの掲示板のタイトル。指定が無ければ、本文の 1 行目を上限に合わせて使う。 */
-export function vrchatTitleOf(notice: Pick<Notice, 'text' | 'vrchatTitle'>): string {
+/** VRChat グループ用の本文は、足す前のレコードや呼び出しでは無いことがある。 */
+type MaybeVrchatText = { vrchatText?: string | null };
+
+/** VRChat グループに出す本文。VRChat グループ用の本文が無ければ、本文をそのまま使う。 */
+export function vrchatTextOf(notice: Pick<Notice, 'text'> & MaybeVrchatText): string {
+  return notice.vrchatText || notice.text;
+}
+
+/** VRChat グループの掲示板のタイトル。指定が無ければ、VRChat グループに出す本文の 1 行目を上限に合わせて使う。 */
+export function vrchatTitleOf(notice: Pick<Notice, 'text' | 'vrchatTitle'> & MaybeVrchatText): string {
   if (notice.vrchatTitle) return notice.vrchatTitle;
-  const first = notice.text.split('\n').find(line => line.trim() !== '')?.trim() ?? '';
+  const first = vrchatTextOf(notice).split('\n').find(line => line.trim() !== '')?.trim() ?? '';
   return first.length > VRCHAT_TITLE_MAX ? `${first.slice(0, VRCHAT_TITLE_MAX - 1)}…` : first;
 }
 
 /** 文面と出し先の組み合わせで、このままでは出せない理由。問題が無ければ空。 */
-export function contentProblems(notice: Pick<Notice, 'text' | 'xText' | 'vrchatTitle' | 'targets'>): string[] {
+export function contentProblems(notice: Pick<Notice, 'text' | 'xText' | 'vrchatTitle' | 'targets'> & MaybeVrchatText): string[] {
   const problems: string[] = [];
   const has = (target: NoticeTarget) => notice.targets.includes(target);
   if (notice.targets.length === 0) problems.push('出し先を 1 つ以上選んでください（x・discord・vrchat）。');
@@ -75,6 +83,9 @@ export function contentProblems(notice: Pick<Notice, 'text' | 'xText' | 'vrchatT
         + '「X 用の本文」に短い文面を書いてください。',
       );
     }
+  }
+  if (has('vrchat') && (notice.vrchatText?.length ?? 0) > NOTICE_TEXT_MAX) {
+    problems.push(`VRChat グループ用の本文が長すぎます（${notice.vrchatText!.length} 文字）。${NOTICE_TEXT_MAX} 文字以下にしてください。`);
   }
   if (has('vrchat') && (notice.vrchatTitle?.length ?? 0) > VRCHAT_TITLE_MAX) {
     problems.push(`VRChat グループのタイトルが長すぎます（${notice.vrchatTitle!.length} 文字）。${VRCHAT_TITLE_MAX} 文字以下にしてください。`);

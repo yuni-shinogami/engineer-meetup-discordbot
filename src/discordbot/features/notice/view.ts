@@ -13,7 +13,7 @@ export const NOTICE_CANCEL_BUTTON = 'notice:cancel';
 export const NOTICE_RUN_BUTTON = 'notice:run';
 
 /** 確認に出す本文の長さ。長い本文は途中まで出す（メッセージの上限に収めるため）。 */
-const PREVIEW_MAX = 1000;
+const PREVIEW_MAX = 600;
 
 const quote = (text: string) => {
   const shown = text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX)}…（以下略）` : text;
@@ -60,6 +60,7 @@ export function noticeView(notice: Notice) {
     quote(notice.text),
   ];
   if (notice.targets.includes('x') && notice.xText) lines.push('**X 用の本文**', quote(notice.xText));
+  if (notice.targets.includes('vrchat') && notice.vrchatText) lines.push('**VRChat グループ用の本文**', quote(notice.vrchatText));
   if (notice.targets.includes('vrchat')) lines.push(`**VRChat グループのタイトル**: ${vrchatTitleOf(notice)}`);
 
   const button = (key: string, label: string, style: ButtonStyle) =>

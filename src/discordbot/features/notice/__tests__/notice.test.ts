@@ -7,7 +7,7 @@ vi.mock('../../lt/index', async () => {
   return { weightedLength: actual.weightedLength, X_MAX_WEIGHT: actual.X_MAX_WEIGHT };
 });
 
-import { contentProblems, formatWhen, formatWhenInput, parseWhen, vrchatTitleOf, xTextOf } from '../notice';
+import { contentProblems, formatWhen, formatWhenInput, parseWhen, vrchatTextOf, vrchatTitleOf, xTextOf } from '../notice';
 
 // 2026-12-21 は月曜
 const NOW = new Date(2026, 11, 21, 10, 0);
@@ -64,5 +64,20 @@ describe('文面', () => {
     expect(contentProblems({ text: '本文', xText: null, vrchatTitle: null, targets: [] })).toHaveLength(1);
     expect(contentProblems({ text: '  ', xText: null, vrchatTitle: null, targets: ['discord'] })).toHaveLength(1);
     expect(contentProblems({ text: 'a'.repeat(1801), xText: null, vrchatTitle: null, targets: ['discord'] })).toHaveLength(1);
+  });
+});
+
+describe('VRChat グループ用の本文', () => {
+  it('無ければ本文を使い、あればそちらを使う（タイトルの初期値もそちらの 1 行目）', () => {
+    expect(vrchatTextOf({ text: '本文', vrchatText: null })).toBe('本文');
+    expect(vrchatTextOf({ text: '本文' })).toBe('本文');
+    expect(vrchatTextOf({ text: '本文', vrchatText: 'VRChat の本文' })).toBe('VRChat の本文');
+    expect(vrchatTitleOf({ text: 'Discord の 1 行目', vrchatText: 'VRChat の 1 行目\n続き', vrchatTitle: null })).toBe('VRChat の 1 行目');
+  });
+
+  it('長すぎたら断る（VRChat グループに出さないなら見ない）', () => {
+    const long = 'a'.repeat(1801);
+    expect(contentProblems({ text: '本文', xText: null, vrchatText: long, vrchatTitle: null, targets: ['vrchat'] })).toHaveLength(1);
+    expect(contentProblems({ text: '本文', xText: null, vrchatText: long, vrchatTitle: null, targets: ['discord'] })).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ const input = (at: string): NoticeInput => ({
   text: '本文',
   xText: null,
   vrchatTitle: null,
+  vrchatText: null,
   targets: ['discord'],
   mention: true,
   vrchatNotify: true,
@@ -91,5 +92,15 @@ describe('画像', () => {
     await expect(store.saveImage('aaaaaa', 'https://cdn.example/a')).rejects.toBeInstanceOf(NoticeImageError);
     respond(new Uint8Array([1]), 'image/png', false);
     await expect(store.saveImage('aaaaaa', 'https://cdn.example/a')).rejects.toBeInstanceOf(NoticeImageError);
+  });
+});
+
+describe('前に予約したレコード', () => {
+  it('VRChat グループ用の本文が無いレコードは、無いものとして読む', () => {
+    const file = path.join(dir, 'state', 'notices.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const { vrchatText: _omitted, ...old } = { ...input('2026-12-25T11:00:00.000Z'), id: 'aaaaaa', createdAt: 't', status: 'scheduled', results: {} };
+    fs.writeFileSync(file, JSON.stringify({ notices: [old] }));
+    expect(open().get('aaaaaa')?.vrchatText).toBeNull();
   });
 });
