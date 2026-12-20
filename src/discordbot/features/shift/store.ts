@@ -142,6 +142,11 @@ export class ShiftStore {
     this.save();
   }
 
+  /** 表示名を控えてあるか。 */
+  hasName(userId: string): boolean {
+    return userId in this.data.names;
+  }
+
   /** 控えてある表示名。無ければユーザー ID をそのまま返す。 */
   nameOf(userId: string): string {
     return this.data.names[userId] ?? userId;

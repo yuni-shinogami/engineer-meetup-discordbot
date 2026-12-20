@@ -176,3 +176,38 @@ describe('担当を承認する', () => {
     expect((await post('api/shift/close', { date: D1 })).status).toBe(400);
   });
 });
+
+describe('名前の控えが無い人', () => {
+  it('Discord から名前を引いて控える（サーバーでの表示名。サーバーにいなければアカウントの名前）', async () => {
+    const members = vi.fn(async (id: string) => {
+      if (id === 'old-host') return { displayName: 'まえからの担当' };
+      throw new Error('Unknown Member');
+    });
+    const users = vi.fn(async (id: string) => {
+      if (id === 'left-server') return { globalName: null, username: 'left_user' };
+      throw new Error('Unknown User');
+    });
+    Object.assign(client, { guilds: { fetch: vi.fn().mockResolvedValue({ members: { fetch: members } }) }, users: { fetch: users } });
+    fakeStore.set(D1, 'old-host', 'old-host');
+    fakeStore.addOpenDates([D2]);
+    fakeStore.toggleWish(D2, 'left-server');
+    fakeStore.toggleWish(D2, 'gone');
+    fakeStore.toggleWish(D2, 'u1');
+    fakeStore.rememberName('u1', 'ありす');
+
+    const load = async () => (await (await fetch(`${base}api/shift`, { headers: OWNER })).json() as State).dates;
+    const dates = await load();
+    expect(dates[0]!.host).toEqual({ id: 'old-host', name: 'まえからの担当' });
+    expect(dates[1]!.wishes).toEqual([
+      { id: 'left-server', name: 'left_user' },
+      { id: 'gone', name: 'gone' },
+      { id: 'u1', name: 'ありす' },
+    ]);
+    expect(fakeStore.nameOf('old-host')).toBe('まえからの担当');
+
+    // 控えた人と、引けなかった人は、次からは引きにいかない
+    await load();
+    expect(members).toHaveBeenCalledTimes(3);
+    expect(users).toHaveBeenCalledTimes(2);
+  });
+});
