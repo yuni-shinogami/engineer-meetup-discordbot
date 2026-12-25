@@ -3,7 +3,7 @@ import { Client } from 'discord.js';
 import { config } from '../../config';
 import { AdminWebHandler, BadRequest, readJson, sendJson, sendPage } from '../../shared/admin-web';
 import { formatDateKey, formatMeetupDate, parseDateKey } from '../../shared/meetup-dates';
-import { MAX_BOARD_DATES, postBoard, refreshBoard, resolveNames, shiftChannel, staffRoleId } from './shift';
+import { MAX_BOARD_DATES, notifyStaff, postBoard, refreshBoard, resolveNames, staffRoleId } from './shift';
 import { shiftStore } from './store';
 
 /*
@@ -47,13 +47,14 @@ function futureDate(value: unknown, now: Date): string {
   return date;
 }
 
-/** シフトのチャンネルに知らせる。知らせられなくても、担当の変更そのものは済んでいるので、理由を返すだけにする。 */
-async function announce(client: Client, content: string, userId: string): Promise<string | null> {
+/**
+ * 本人に DM で知らせる（届かなければシフトのチャンネル）。DM で届かなかったことは画面に返す。
+ * 知らせられなくても、担当の変更そのものは済んでいるので、理由を返すだけにする。
+ */
+async function announce(client: Client, userId: string, text: string): Promise<string | null> {
   try {
-    const channel = await shiftChannel(client);
-    if (!channel) return 'シフトの知らせを送るチャンネルを取得できませんでした。';
-    await channel.send({ content, allowedMentions: { users: [userId] } });
-    return null;
+    const via = await notifyStaff(client, userId, text);
+    return via === 'channel' ? `${shiftStore.nameOf(userId)} さんに DM を送れなかったので、シフトのチャンネルで知らせました。` : null;
   } catch (error) {
     console.error('シフトの知らせを送れませんでした:', error);
     return `Discord に知らせられませんでした: ${error instanceof Error ? error.message : String(error)}`;
@@ -102,8 +103,12 @@ export const shiftWebHandler: AdminWebHandler = async ({ req, res, client, metho
     const previous = shiftStore.get(date);
     if (previous?.userId === userId) throw new BadRequest('この人は、もう担当に決まっています。');
     shiftStore.set(date, userId, login);
-    const replaced = previous ? `（<@${previous.userId}> さんから入れ替え）` : '';
-    const warning = await announce(client, `✅ ${formatMeetupDate(date)} の主催の担当は <@${userId}> さんに決まりました${replaced}。よろしくお願いします！`, userId);
+    // 入れ替えで外れた人にも知らせる（チャンネルに出さないので、知らせないと本人が気づけない）
+    const warnings = [
+      await announce(client, userId, `✅ ${formatMeetupDate(date)} の主催の担当に決まりました。よろしくお願いします！`),
+      previous ? await announce(client, previous.userId, `ℹ️ ${formatMeetupDate(date)} の主催の担当は、ほかの方に入れ替わりました。`) : null,
+    ].filter(Boolean);
+    const warning = warnings.length ? warnings.join('\n') : null;
     await refreshBoard(client);
     sendJson(res, 200, { ...await state(client, login, now), warning });
     return true;
@@ -113,7 +118,7 @@ export const shiftWebHandler: AdminWebHandler = async ({ req, res, client, metho
     const previous = shiftStore.get(date);
     if (!previous) throw new BadRequest('この日は、担当が決まっていません。画面を読み直してください。');
     shiftStore.clear(date);
-    const warning = await announce(client, `ℹ️ ${formatMeetupDate(date)} の主催の担当（<@${previous.userId}> さん）を外しました。`, previous.userId);
+    const warning = await announce(client, previous.userId, `ℹ️ ${formatMeetupDate(date)} の主催の担当から外れました。`);
     await refreshBoard(client);
     sendJson(res, 200, { ...await state(client, login, now), warning });
     return true;

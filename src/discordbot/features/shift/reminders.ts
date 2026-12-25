@@ -2,16 +2,17 @@ import { Client } from 'discord.js';
 import { config } from '../../config';
 import { storage } from '../../storage';
 import { formatDateKey, formatMeetupDate } from '../../shared/meetup-dates';
-import { boardDates, shiftBoard, shiftChannel, shiftHostOn, staffRoleId } from './shift';
+import { boardDates, notifyStaff, shiftBoard, shiftChannel, shiftHostOn, staffRoleId } from './shift';
 import { shiftStore } from './store';
 
 /*
  * シフトの定期的な知らせ（scheduler.ts の cron から呼ぶ。時刻は schedules.ts）。
- * 送り先は SHIFT_CHANNEL_ID（未設定なら運営チャンネル）。
+ * 担当へのリマインドは本人への DM（届かなければチャンネル）。担当が決まっていない日の知らせは
+ * SHIFT_CHANNEL_ID（未設定なら運営チャンネル）。
  */
 
 /**
- * 担当へのリマインド。'eve' は前日に明日の担当へ、'day' は当日に今日の担当へ送る。
+ * 担当へのリマインド。'eve' は前日に明日の担当へ、'day' は当日に今日の担当へ、DM で送る。
  * 担当がいない日と、開催確認に NO と答えた週は送らない。送ったら true。
  */
 export async function triggerShiftReminder(client: Client, when: 'eve' | 'day', now: Date = new Date()): Promise<boolean> {
@@ -22,11 +23,7 @@ export async function triggerShiftReminder(client: Client, when: 'eve' | 'day', 
     if (!host) return false;
     // 開催確認がまだ答えられていない週は、開催するつもりで知らせる
     if (storage.confirmAnswered && !storage.isScheduled) return false;
-    const channel = await shiftChannel(client);
-    await channel?.send({
-      content: `<@${host}> ${when === 'eve' ? '明日' : '今夜'} ${formatMeetupDate(date)} の主催の担当です。よろしくお願いします！`,
-      allowedMentions: { users: [host] },
-    });
+    await notifyStaff(client, host, `${when === 'eve' ? '明日' : '今夜'} ${formatMeetupDate(date)} の主催の担当です。よろしくお願いします！`);
     return true;
   } catch (error) {
     console.error('Failed to send shift reminder:', error);

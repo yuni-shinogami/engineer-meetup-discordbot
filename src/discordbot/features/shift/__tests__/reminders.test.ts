@@ -26,7 +26,9 @@ type Sent = { content: string; allowedMentions: unknown; components?: unknown[] 
 function client() {
   const send = vi.fn().mockResolvedValue({ id: 'msg-notice' });
   const fetch = vi.fn().mockResolvedValue({ id: 'ch-ops', send });
-  return { client: { channels: { fetch } } as unknown as Client, send, fetch };
+  const dm = vi.fn().mockResolvedValue({ id: 'msg-dm' });
+  const fetchUser = vi.fn().mockResolvedValue({ send: dm });
+  return { client: { channels: { fetch }, users: { fetch: fetchUser } } as unknown as Client, send, fetch, dm, fetchUser };
 }
 
 const sent = (send: ReturnType<typeof vi.fn>) => send.mock.calls[0]![0] as Sent;
@@ -44,22 +46,33 @@ beforeEach(() => {
 });
 
 describe('担当へのリマインド', () => {
-  it('前日は明日の担当に、当日は今日の担当に、運営チャンネルで知らせる', async () => {
+  it('前日は明日の担当に、当日は今日の担当に、DM で知らせる（チャンネルには出さない）', async () => {
     fakeStore.set('2026-12-25', 'u1', 'owner');
     const eve = client();
     expect(await triggerShiftReminder(eve.client, 'eve', THURSDAY)).toBe(true);
-    expect(eve.fetch).toHaveBeenCalledWith('ch-ops');
-    expect(sent(eve.send).content).toContain('<@u1> 明日 12月25日(金) の主催の担当です');
-    expect(sent(eve.send).allowedMentions).toEqual({ users: ['u1'] });
+    expect(eve.fetchUser).toHaveBeenCalledWith('u1');
+    expect(eve.dm).toHaveBeenCalledWith('明日 12月25日(金) の主催の担当です。よろしくお願いします！');
+    expect(eve.send).not.toHaveBeenCalled();
     const day = client();
     expect(await triggerShiftReminder(day.client, 'day', FRIDAY)).toBe(true);
-    expect(sent(day.send).content).toContain('<@u1> 今夜 12月25日(金) の主催の担当です');
+    expect(day.dm).toHaveBeenCalledWith('今夜 12月25日(金) の主催の担当です。よろしくお願いします！');
   });
 
-  it('送り先のチャンネルを指定していれば、そこへ送る', async () => {
+  it('DM が届かなければ、運営チャンネルでメンションして知らせる', async () => {
+    fakeStore.set('2026-12-25', 'u1', 'owner');
+    const c = client();
+    c.dm.mockRejectedValue(new Error('Cannot send messages to this user'));
+    expect(await triggerShiftReminder(c.client, 'eve', THURSDAY)).toBe(true);
+    expect(c.fetch).toHaveBeenCalledWith('ch-ops');
+    expect(sent(c.send).content).toBe('<@u1> 明日 12月25日(金) の主催の担当です。よろしくお願いします！');
+    expect(sent(c.send).allowedMentions).toEqual({ users: ['u1'] });
+  });
+
+  it('DM が届かず、送り先のチャンネルを指定していれば、そこへ送る', async () => {
     fakeStore.set('2026-12-25', 'u1', 'owner');
     mocks.config.shiftChannelId = 'ch-shift';
     const c = client();
+    c.fetchUser.mockRejectedValue(new Error('Unknown User'));
     await triggerShiftReminder(c.client, 'day', FRIDAY);
     expect(c.fetch).toHaveBeenCalledWith('ch-shift');
   });
@@ -69,6 +82,7 @@ describe('担当へのリマインド', () => {
     fakeStore.toggleWish('2026-12-25', 'u1');
     const c = client();
     expect(await triggerShiftReminder(c.client, 'day', FRIDAY)).toBe(false);
+    expect(c.dm).not.toHaveBeenCalled();
     expect(c.send).not.toHaveBeenCalled();
   });
 
@@ -84,6 +98,7 @@ describe('担当へのリマインド', () => {
   it('送れなくても例外を外に出さない', async () => {
     fakeStore.set('2026-12-25', 'u1', 'owner');
     const c = client();
+    c.dm.mockRejectedValue(new Error('Cannot send messages to this user'));
     c.fetch.mockRejectedValue(new Error('Missing Access'));
     expect(await triggerShiftReminder(c.client, 'day', FRIDAY)).toBe(false);
   });
