@@ -6,11 +6,20 @@ import { join } from 'path';
 /** ffmpeg は進捗を stderr に大量に出すので、既定の maxBuffer では足りない。 */
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
-function run(command: string, args: readonly string[]): Promise<void> {
+/** 時間の上限（timeoutMs）を超えたので、途中で止めたとき。 */
+export class ConversionTimeoutError extends Error {
+  constructor(command: string) {
+    super(`${command} が時間の上限を超えたので、止めました。`);
+    this.name = 'ConversionTimeoutError';
+  }
+}
+
+/** コマンドを動かして、標準出力を返す。timeoutMs が 0 なら、時間の上限は無い。 */
+function run(command: string, args: readonly string[], timeoutMs = 0): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(command, [...args], { maxBuffer: MAX_OUTPUT_BYTES }, error => {
-      if (error) reject(error);
-      else resolve();
+    execFile(command, [...args], { maxBuffer: MAX_OUTPUT_BYTES, timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout) => {
+      if (error) reject(error.killed ? new ConversionTimeoutError(command) : error);
+      else resolve(String(stdout));
     });
   });
 }
@@ -29,6 +38,8 @@ export interface PdfToWebmOptions {
   secondsPerPage?: number;
   /** 出力の高さ(px)。横幅は PDF の縦横比から決まる。 */
   height?: number;
+  /** 画像化・動画化のそれぞれにかけてよい時間（ミリ秒）。超えたら止めて ConversionTimeoutError。省くと上限なし。 */
+  timeoutMs?: number;
 }
 
 /** ffmpeg が無いときに、入れ方まで含めて伝える。 */
@@ -48,9 +59,25 @@ export async function ffmpegAvailable(): Promise<boolean> {
   }
 }
 
+/** PDF のページ数（poppler の pdfinfo で数える）。中身を選べない PDF を、変換する前に確かめるのに使う。 */
+export async function pdfPageCount(pdf: Buffer, timeoutMs = 0): Promise<number> {
+  const dir = mkdtempSync(join(tmpdir(), 'pdf2webm-'));
+  try {
+    const pdfPath = join(dir, 'input.pdf');
+    writeFileSync(pdfPath, pdf);
+    const info = await run('pdfinfo', [pdfPath], timeoutMs);
+    const pages = Number(/^Pages:\s+(\d+)/m.exec(info)?.[1]);
+    if (!Number.isInteger(pages) || pages < 1) throw new Error('PDF のページ数を読めませんでした。');
+    return pages;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export async function pdfToWebm(pdf: Buffer, options: PdfToWebmOptions = {}): Promise<Buffer> {
   const secondsPerPage = options.secondsPerPage ?? 1;
   const height = options.height ?? 1080;
+  const timeoutMs = options.timeoutMs ?? 0;
 
   if (!await ffmpegAvailable()) throw new FfmpegMissingError();
 
@@ -65,7 +92,7 @@ export async function pdfToWebm(pdf: Buffer, options: PdfToWebmOptions = {}): Pr
     await run('pdftoppm', [
       '-png', '-scale-to-y', String(height), '-scale-to-x', '-1',
       pdfPath, join(dir, 'page'),
-    ]);
+    ], timeoutMs);
 
     await run('ffmpeg', [
       '-y',
@@ -77,7 +104,7 @@ export async function pdfToWebm(pdf: Buffer, options: PdfToWebmOptions = {}): Pr
       '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
       '-pix_fmt', 'yuv420p',
       outPath,
-    ]);
+    ], timeoutMs);
 
     return readFileSync(outPath);
   } finally {
