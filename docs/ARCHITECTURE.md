@@ -34,6 +34,7 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 | LT の応募から告知まで | `/lt-apply`・`/lt-material`・フォーラムのポスト内のボタン・セレクト・モーダル・事前告知と開催告知 | `features/lt/`（外に見せるものは `features/lt/index.ts`）・`src/image-gen/` |
 | 告知画像 | `/generate-lt-image`・LT の素材がそろったとき | `features/lt/commands/generate-lt-image.ts`・`features/lt/announce-image.ts`・`src/image-gen/` |
 | 司会進行スライド | `/slides`・開催確認の YES | `features/slides/`・`src/canva/`・`src/video/` |
+| PDF をスライドの動画にする | `/pdf-slides`（誰でも使える） | `features/slides/pdf-slides.ts`・`src/video/` |
 | 活動の集計 | Discord のイベント（メッセージ・リアクション・VC・参加と退出）・`npm run activity:backfill` | `features/activity/` |
 | スタッフのシフト | 管理画面（希望の募集と担当の承認）・`/shift`・シフト表の日付のボタン（希望）・月曜 12:05 と毎日 20:00・18:00（cron） | `features/shift/`（`web.ts`・`web-assets/shift.html`・`commands/shift.ts`・`shift.ts`・`reminders.ts`・`store.ts`）。cron の時刻は `features/shift/schedules.ts`。`/create-instance` がその日の担当を招待に使う |
 | 予約した告知 | 管理画面・`/notice`・内容の確認のボタンとモーダル・20 秒おきの見回り（起動時に始める） | `features/notice/`（`web.ts`・`web-assets/index.html`・`commands/notice.ts`・`notice.ts`・`post.ts`・`runner.ts`・`view.ts`・`store.ts`） |
@@ -120,8 +121,9 @@ src/
         vrceve.ts       VRChat イベントカレンダー（ブラウザ用 VM に SSH で頼む）
         vrc-event.ts    VRChat のグループのイベント
         discord-event.ts  Discord のイベント
-      slides/         司会進行スライド（Canva から PDF・動画を取って投稿）と /slides
+      slides/         司会進行スライド（Canva から PDF・動画を取って投稿）と /slides、参加者の PDF を動画にする /pdf-slides
         slides.ts       Canva から書き出して webm（または PDF）にし、添付を作る。開催確認の YES からの自動投稿
+        pdf-slides.ts   参加者が投げた PDF を webm にする。大きさ・ページ数の上限と、1 件ずつ進める順番待ち
       meetup/         開催確認（YES/NO）・事前告知・開催告知と /confirm-meetup・/pre-announce・/post-announcement
         weekly.ts       毎週の開催確認と事前告知の本体（scheduler.ts と「今すぐ事前告知を投稿する」ボタンから呼ぶ）
         meetup.ts       開催確認のメッセージと事前告知の投稿

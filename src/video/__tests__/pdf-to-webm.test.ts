@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ execFile: vi.fn() }));
 
 vi.mock('child_process', () => ({ execFile: mocks.execFile }));
 
-import { ffmpegAvailable, FfmpegMissingError, pdfToWebm } from '../pdf-to-webm';
+import { ConversionTimeoutError, ffmpegAvailable, FfmpegMissingError, pdfPageCount, pdfToWebm } from '../pdf-to-webm';
 
 /** promisify(execFile) が使う callback 形式に合わせる。options の有無で位置が変わる。 */
 function respond(fail?: (cmd: string) => boolean) {
@@ -35,6 +35,38 @@ describe('ffmpegAvailable', () => {
   it('無ければ false', async () => {
     respond(cmd => cmd === 'ffmpeg');
     expect(await ffmpegAvailable()).toBe(false);
+  });
+});
+
+/** pdfinfo が stdout に出した体で答える。 */
+function respondWithOutput(stdout: string) {
+  mocks.execFile.mockImplementation((...args: unknown[]) => {
+    const cb = args.find(a => typeof a === 'function') as (e: Error | null, stdout?: string, stderr?: string) => void;
+    cb(null, stdout, '');
+  });
+}
+
+describe('pdfPageCount', () => {
+  beforeEach(() => { mocks.execFile.mockReset(); });
+
+  it('pdfinfo の Pages の行からページ数を読む', async () => {
+    respondWithOutput('Title:          talk\nPages:          12\nEncrypted:      no\n');
+    expect(await pdfPageCount(Buffer.from('%PDF-'))).toBe(12);
+    expect(mocks.execFile.mock.calls[0]![0]).toBe('pdfinfo');
+  });
+
+  it('ページ数を読めなければ失敗する', async () => {
+    respondWithOutput('Title:          talk\n');
+    await expect(pdfPageCount(Buffer.from('%PDF-'))).rejects.toThrow('PDF のページ数を読めませんでした。');
+  });
+
+  it('時間の上限を渡し、超えて止められたら ConversionTimeoutError にする', async () => {
+    mocks.execFile.mockImplementation((...args: unknown[]) => {
+      const cb = args.find(a => typeof a === 'function') as (e: Error | null) => void;
+      cb(Object.assign(new Error('killed'), { killed: true }));
+    });
+    await expect(pdfPageCount(Buffer.from('%PDF-'), 5000)).rejects.toBeInstanceOf(ConversionTimeoutError);
+    expect(mocks.execFile.mock.calls[0]![2]).toMatchObject({ timeout: 5000, killSignal: 'SIGKILL' });
   });
 });
 

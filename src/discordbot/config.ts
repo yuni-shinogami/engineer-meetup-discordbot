@@ -124,6 +124,14 @@ export const config = {
   /** 司会進行スライド動画の高さ(px)。横幅は PDF の縦横比から決まる。 */
   slidesVideoHeight: intEnv('SLIDES_VIDEO_HEIGHT', 1080),
 
+  // --- PDF をスライドの動画にする（/pdf-slides。誰でも使える）。動画の高さと添付の上限は、司会進行スライドと同じ設定を使う ---
+  /** 受け付ける PDF の上限（MB）。 */
+  pdfSlidesMaxPdfMb: intEnv('PDF_SLIDES_MAX_PDF_MB', 50),
+  /** 受け付ける PDF のページ数の上限。ページの画像を一時ファイルに並べるので、多すぎるとサーバーの空きを使い切る。 */
+  pdfSlidesMaxPages: intEnv('PDF_SLIDES_MAX_PAGES', 100),
+  /** 変換の中の 1 つの処理（ページ数の確認・画像化・動画化）にかけてよい秒数。超えたら止める。 */
+  pdfSlidesTimeoutSeconds: intEnv('PDF_SLIDES_TIMEOUT_SECONDS', 120),
+
   // --- サーバーのアクティビティ集計 ---
   /** 日別の集計（YYYY-MM-DD.json）とユーザー名の対応表（users.json）の置き場所 */
   activityDir: process.env.ACTIVITY_DIR || './state/activity',
