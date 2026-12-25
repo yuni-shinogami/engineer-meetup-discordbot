@@ -33,7 +33,9 @@ const edit = vi.fn().mockResolvedValue(undefined);
 const send = vi.fn().mockResolvedValue({ id: 'msg-new' });
 const fetchMessage = vi.fn().mockResolvedValue({ content: '<@&role-staff> 📅 見出し\n・前の内容', edit });
 const fetchChannel = vi.fn().mockResolvedValue({ id: 'ch-ops', send, messages: { fetch: fetchMessage } });
-const client = { channels: { fetch: fetchChannel } } as unknown as Client;
+const dm = vi.fn().mockResolvedValue({ id: 'msg-dm' });
+const fetchUser = vi.fn().mockResolvedValue({ send: dm });
+const client = { channels: { fetch: fetchChannel }, users: { fetch: fetchUser } } as unknown as Client;
 
 let server: Server;
 let base: string;
@@ -123,36 +125,51 @@ describe('担当を承認する', () => {
     fakeStore.board = { channelId: 'ch-ops', messageId: 'msg-board' };
   });
 
-  it('希望者を担当に決めると、本人に知らせて、出してあるシフト表を描き直す', async () => {
+  it('希望者を担当に決めると、本人に DM で知らせて、出してあるシフト表を描き直す', async () => {
     const res = await post('api/shift/approve', { date: D1, userId: 'u1' });
     const state = await res.json() as State;
     expect(fakeStore.get(D1)).toMatchObject({ userId: 'u1', assignedBy: 'owner@example.com' });
     expect(state.dates[0]!.host).toEqual({ id: 'u1', name: 'u1' });
     expect(state.warning).toBeNull();
-    expect(send.mock.calls[0]![0]).toMatchObject({
-      content: `✅ ${formatMeetupDate(D1)} の主催の担当は <@u1> さんに決まりました。よろしくお願いします！`,
-      allowedMentions: { users: ['u1'] },
-    });
+    expect(fetchUser).toHaveBeenCalledWith('u1');
+    expect(dm).toHaveBeenCalledWith(`✅ ${formatMeetupDate(D1)} の主催の担当に決まりました。よろしくお願いします！`);
+    expect(send).not.toHaveBeenCalled();
     expect(fetchMessage).toHaveBeenCalledWith('msg-board');
     const edited = edit.mock.calls[0]![0] as { content: string };
     expect(edited.content.split('\n')[0]).toBe('<@&role-staff> 📅 見出し');
     expect(edited.content).toContain('担当: <@u1>');
   });
 
-  it('ほかの希望者に入れ替えられる', async () => {
+  it('ほかの希望者に入れ替えると、新しい担当と、外れた人の両方に DM で知らせる', async () => {
     await post('api/shift/approve', { date: D1, userId: 'u1' });
+    vi.clearAllMocks();
     await post('api/shift/approve', { date: D1, userId: 'u2' });
     expect(fakeStore.get(D1)?.userId).toBe('u2');
-    expect((send.mock.calls[1]![0] as { content: string }).content).toContain('<@u1> さんから入れ替え');
+    expect(fetchUser.mock.calls.map(call => call[0])).toEqual(['u2', 'u1']);
+    expect(dm.mock.calls[0]![0]).toContain('の主催の担当に決まりました');
+    expect(dm.mock.calls[1]![0]).toBe(`ℹ️ ${formatMeetupDate(D1)} の主催の担当は、ほかの方に入れ替わりました。`);
+  });
+
+  it('DM が届かなければ、シフトのチャンネルでメンションして知らせ、画面にそのことを返す', async () => {
+    fakeStore.rememberName('u1', 'ありす');
+    dm.mockRejectedValueOnce(new Error('Cannot send messages to this user'));
+    const state = await (await post('api/shift/approve', { date: D1, userId: 'u1' })).json() as State;
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      content: `<@u1> ✅ ${formatMeetupDate(D1)} の主催の担当に決まりました。よろしくお願いします！`,
+      allowedMentions: { users: ['u1'] },
+    });
+    expect(state.warning).toBe('ありす さんに DM を送れなかったので、シフトのチャンネルで知らせました。');
   });
 
   it('希望を出していない人は承認できない', async () => {
     expect((await post('api/shift/approve', { date: D1, userId: 'u9' })).status).toBe(400);
     expect(fakeStore.get(D1)).toBeUndefined();
+    expect(dm).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
   it('Discord に知らせられなくても担当は決まり、画面に理由を返す', async () => {
+    dm.mockRejectedValueOnce(new Error('Cannot send messages to this user'));
     send.mockRejectedValueOnce(new Error('Missing Access'));
     const state = await (await post('api/shift/approve', { date: D1, userId: 'u1' })).json() as State;
     expect(fakeStore.get(D1)?.userId).toBe('u1');
@@ -164,7 +181,8 @@ describe('担当を承認する', () => {
     expect((await post('api/shift/unapprove', { date: D1 })).status).toBe(200);
     expect(fakeStore.get(D1)).toBeUndefined();
     expect(fakeStore.wishesOn(D1)).toEqual(['u1', 'u2']);
-    expect((send.mock.calls[0]![0] as { content: string }).content).toContain('<@u1> さん）を外しました');
+    expect(fetchUser).toHaveBeenCalledWith('u1');
+    expect(dm).toHaveBeenCalledWith(`ℹ️ ${formatMeetupDate(D1)} の主催の担当から外れました。`);
     expect((await post('api/shift/unapprove', { date: D1 })).status).toBe(400);
   });
 

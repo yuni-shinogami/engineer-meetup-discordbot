@@ -122,11 +122,29 @@ export function shiftBoard(from: Date = new Date(), heading = '📅 **主催の�
       ...lines,
       '',
       '入れる日のボタンを押すと希望が入り、もう一度押すと外れます。',
-      '担当は主催が希望の中から決めて、ここでお知らせします。担当がいない日は、いつもどおり主催が進行します。',
+      '担当は主催が希望の中から決めて、本人に DM でお知らせします。担当がいない日は、いつもどおり主催が進行します。',
     ].join('\n'),
     components: rows,
     allowedMentions: { parse: [] },
   };
+}
+
+/**
+ * スタッフ本人に DM で知らせる。DM が届かないとき（本人が DM を受け取らない設定にしているなど）は、
+ * シフトのチャンネルでメンションして知らせる。どちらで知らせたかを返す。どちらもできなければ例外。
+ */
+export async function notifyStaff(client: Client, userId: string, text: string): Promise<'dm' | 'channel'> {
+  try {
+    const user = await client.users.fetch(userId);
+    await user.send(text);
+    return 'dm';
+  } catch (error) {
+    console.error(`シフトの DM を送れませんでした (${userId})。チャンネルで知らせます:`, error);
+  }
+  const channel = await shiftChannel(client);
+  if (!channel) throw new Error('シフトの知らせを送るチャンネルを取得できません');
+  await channel.send({ content: `<@${userId}> ${text}`, allowedMentions: { users: [userId] } });
+  return 'channel';
 }
 
 /** シフト表をシフトのチャンネルに出して、最後に出した表として控える。 */
