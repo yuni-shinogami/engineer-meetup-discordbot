@@ -80,7 +80,8 @@
      - 受け付けるのは `PDF_SLIDES_MAX_PDF_MB`（50MB）・`PDF_SLIDES_MAX_PAGES`（100 ページ）までです。動画が添付の上限（`CANVA_MAX_PDF_MB`）を超えたら、高さを 720px に下げてもう一度試します。
      - 変換は 1 件ずつ進めます。変換中と順番待ちが 3 件あれば断ります。1 つの処理が `PDF_SLIDES_TIMEOUT_SECONDS`（120 秒）を超えたら止めます。
 
-8. **設定確認 (`/status`, `/check-permissions`)**
+8. **設定確認とコマンドの説明 (`/status`, `/check-permissions`, `/help`)**
+   - `/help`: コマンドの使い方を、打った人だけに見える形で返します。開催日に手で実行するもの（`/create-instance` → `/post-announcement`）を先に大きく出し、その他は参考の一覧にします。運営ロールがない人には、誰でも使えるコマンドだけを出します。コマンドを足したら `features/admin/commands/help.ts` の一覧にも足します（漏れはテストが見つけます）。
    - `/status`: 今週のスケジュール状況（本番の最新のインスタンスの待機列を含む）、X/VRChat 連携設定、Bot が参照する各チャンネルの疎通、自動実行スケジュールの次回実行時刻を確認します。
    - `/check-permissions`: Bot が各チャンネルで必要な権限（閲覧・送信・リンク埋め込み・ロールping）を持っているか確認します。
 

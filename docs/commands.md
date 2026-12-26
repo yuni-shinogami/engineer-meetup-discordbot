@@ -12,6 +12,7 @@
 | `/post-announcement` | X 引用リポスト・Discord・VRCGroup への告知を一括実行し、当日 LT があれば Discord・VRCGroup の LT 告知も投稿（`lt-only:True` で LT だけ / `skip-lt:True` で LT を省略） |
 | `/status` | Bot の設定状態と今週のスケジュール状況を確認 |
 | `/check-permissions` | Bot が各チャンネルで必要な権限を持っているか確認 |
+| `/help` | コマンドの使い方を自分だけに見える形で返信。開催日に手で実行するもの（`/create-instance` → `/post-announcement`）を先に、その他は参考の一覧で出す。運営ロールがない人には、誰でも使えるコマンドだけを出す |
 | `/slides` | 司会進行スライドを Canva から取って返信（`format:webm`（既定、VRChat の動画プレイヤー用）/ `format:pdf`）。開催確認の YES でも自動で投稿される |
 | `/pdf-slides` | 添付した PDF を、VRChat の動画プレイヤーで流せるスライドの動画（webm）にして返信（`seconds` で 1 ページあたりの秒数）。運営ロールがなくても、誰でも使える |
 | `/generate-lt-image` | LT 告知画像を生成して返信 |
