@@ -38,7 +38,7 @@ Bot の実装の地図です。「この機能はどのファイル？」「何�
 | 活動の集計 | Discord のイベント（メッセージ・リアクション・VC・参加と退出）・`npm run activity:backfill` | `features/activity/` |
 | スタッフのシフト | 管理画面（希望の募集と担当の承認）・`/shift`・シフト表の日付のボタン（希望）・月曜 12:05 と毎日 20:00・18:00（cron） | `features/shift/`（`web.ts`・`web-assets/shift.html`・`commands/shift.ts`・`shift.ts`・`reminders.ts`・`store.ts`）。cron の時刻は `features/shift/schedules.ts`。`/create-instance` がその日の担当を招待に使う |
 | 予約した告知 | 管理画面・`/notice`・内容の確認のボタンとモーダル・20 秒おきの見回り（起動時に始める） | `features/notice/`（`web.ts`・`web-assets/index.html`・`commands/notice.ts`・`notice.ts`・`post.ts`・`runner.ts`・`view.ts`・`store.ts`） |
-| 状態の確認 | `/status`・`/check-permissions` | `features/admin/` |
+| 状態の確認・コマンドの説明 | `/status`・`/check-permissions`・`/help` | `features/admin/` |
 | 運営の管理画面 | ブラウザ（tailnet の中だけ。起動時に待ち受けを始める） | `shared/admin-web.ts`（待ち受け・誰が使えるかの確認）。画面と API は各機能の `BotFeature` の `web`（告知は `features/notice/web.ts`、シフトは `features/shift/web.ts`） |
 | （共通の部品） | どの機能からも使う | `shared/interaction.ts`（運営ロールの確認・エラーの返信）・`shared/x-post-url.ts`（ツイートの URL）・`shared/meetup-dates.ts`（開催日の算出と日付の書式） |
 
@@ -152,7 +152,7 @@ src/
         view.ts         内容の確認のメッセージとボタン
         web.ts          告知の管理画面の画面と API（待ち受けは shared/admin-web.ts）
         web-assets/     管理画面の HTML（一覧・入力・出たときの見え方）
-      admin/          運営向けの確認（/status・/check-permissions）
+      admin/          運営向けの確認（/status・/check-permissions）とコマンドの説明（/help）
         next-run.ts     cron 式から次に動く時刻を出す（/status に表示する）
     shared/
       interaction.ts  どの機能からも使う、運営ロールの確認とエラーの返信
