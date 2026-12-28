@@ -249,8 +249,24 @@ async function load() {
 function defaultAt() {
   const d = new Date(Date.now() + 2 * 3600 * 1000);
   d.setMinutes(0, 0, 0);
+  return localInput(d);
+}
+
+// 日時の入力欄に入る形（2026-12-25T20:00）
+function localInput(d) {
   const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:00`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// 日時を分けるときの初期値。反応の多い時間帯に合わせて、X と Discord は選んでいる日の 19 時、VRChat グループはその日の 24 時（翌日の 0 時）。
+// その日の 19 時をもう過ぎていれば、X と Discord は選んでいる日時のままにする
+function staggeredDefaults(at) {
+  const base = at || defaultAt();
+  const evening = new Date(base), midnight = new Date(base);
+  evening.setHours(19, 0, 0, 0);
+  midnight.setHours(24, 0, 0, 0);
+  const first = evening.getTime() > Date.now() ? localInput(evening) : base;
+  return { x: first, discord: first, vrchat: localInput(midnight) };
 }
 
 function open(n) {
@@ -391,10 +407,13 @@ function pickImage(file) {
   reader.readAsDataURL(file);
 }
 
-// 分けるときは、いまの日時をそれぞれの初期値にする。まとめるときは、いちばん早い日時にする
+// 分けるときは、選んでいる日のいつもの時間帯を初期値にする。まとめるときは、いちばん早い日時にする
 $('staggered').onchange = () => {
   const times = TARGETS.map(([t]) => t).filter(t => $(`t-${t}`).checked).map(t => $(`at-${t}`).value).filter(Boolean).sort();
-  if ($('staggered').checked) for (const [t] of TARGETS) $(`at-${t}`).value = $('at').value;
+  if ($('staggered').checked) {
+    const defaults = staggeredDefaults($('at').value);
+    for (const [t] of TARGETS) $(`at-${t}`).value = defaults[t];
+  }
   else if (times.length) $('at').value = times[0];
   refresh();
 };
