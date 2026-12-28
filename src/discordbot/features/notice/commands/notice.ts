@@ -12,7 +12,7 @@ import {
 import { config } from '../../../config';
 import { buildCustomId } from '../../../interactions';
 import { formatError, requireOperatorRole } from '../../../shared/interaction';
-import { contentProblems, formatWhen, formatWhenInput, NOTICE_TEXT_MAX, parseWhen, VRCHAT_TITLE_MAX } from '../notice';
+import { contentProblems, formatWhen, formatWhenInput, isStaggered, NOTICE_TEXT_MAX, parseWhen, retryTargets, unpostedTargets, VRCHAT_TITLE_MAX } from '../notice';
 import { postNotice } from '../post';
 import { NOTICE_IMAGE_MAX_BYTES, NoticeImageError, noticeImageExtension, noticeStore } from '../store';
 import { Notice, NOTICE_TARGETS, NoticeTarget } from '../types';
@@ -256,7 +256,8 @@ export async function handleNoticeEditModal(interaction: ModalSubmitInteraction,
   const notice = await noticeFor(interaction, args, ['scheduled']);
   if (!notice) return;
   const content = readContent(interaction);
-  const problems = contentProblems({ ...content, targets: notice.targets });
+  // もう出した出し先の文面は変わらないので、これから出す出し先だけを確かめる
+  const problems = contentProblems({ ...content, targets: unpostedTargets(notice) });
   if (problems.length > 0) {
     await interaction.reply({ content: ['❌ このままでは直せません（元の文面のままです）。', ...problems.map(p => `・${p}`)].join('\n'), ephemeral: true });
     return;
@@ -264,9 +265,19 @@ export async function handleNoticeEditModal(interaction: ModalSubmitInteraction,
   await refresh(interaction, noticeStore.update(notice.id, content));
 }
 
+/** 出し先ごとに日時を分けた告知は、1 つの入力欄では直せない。押した本人に知らせて true を返す。 */
+async function rejectStaggered(interaction: ButtonInteraction | ModalSubmitInteraction, notice: Notice): Promise<boolean> {
+  if (!isStaggered(notice)) return false;
+  await interaction.reply({
+    content: `ℹ️ この告知は出し先ごとに日時を分けているので、日時は管理画面で変えてください。${config.adminWebUrl ?? ''}`,
+    ephemeral: true,
+  });
+  return true;
+}
+
 export async function handleNoticeRetimeButton(interaction: ButtonInteraction, args: string[]) {
   const notice = await noticeFor(interaction, args, ['scheduled']);
-  if (!notice) return;
+  if (!notice || await rejectStaggered(interaction, notice)) return;
   await interaction.showModal(
     new ModalBuilder().setCustomId(buildCustomId(NOTICE_RETIME_MODAL, notice.id)).setTitle('告知の日時を変える').addComponents(
       textInput('when', '出す日時（例: 12/25 20:00）', TextInputStyle.Short, true, 20, notice.at ? formatWhenInput(new Date(notice.at)) : null),
@@ -276,7 +287,7 @@ export async function handleNoticeRetimeButton(interaction: ButtonInteraction, a
 
 export async function handleNoticeRetimeModal(interaction: ModalSubmitInteraction, args: string[]) {
   const notice = await noticeFor(interaction, args, ['scheduled']);
-  if (!notice) return;
+  if (!notice || await rejectStaggered(interaction, notice)) return;
   const whenText = interaction.fields.getTextInputValue('when');
   const at = parseWhen(whenText);
   if (!at || at.getTime() <= Date.now()) {
@@ -297,18 +308,23 @@ export async function handleNoticeCancelButton(interaction: ButtonInteraction, a
 
 /** 出せなかった出し先・時刻を過ぎて出さなかった告知を、今すぐ出す。出せた出し先にはもう出さない。 */
 export async function handleNoticeRunButton(interaction: ButtonInteraction, args: string[]) {
-  const notice = await noticeFor(interaction, args, ['failed', 'missed']);
+  const notice = await noticeFor(interaction, args, ['scheduled', 'failed', 'missed']);
   if (!notice) return;
+  const targets = retryTargets(notice);
+  if (targets.length === 0) {
+    await interaction.reply({ content: 'ℹ️ 出し直す出し先はありません。', ephemeral: true });
+    return;
+  }
   await interaction.deferUpdate();
   try {
-    const result = await postNotice(interaction.client, notice.id);
+    const result = await postNotice(interaction.client, notice.id, targets);
     if (!result) {
       await interaction.followUp({ content: 'ℹ️ この告知は、いま投稿しているところか、もう出し終わっています。', ephemeral: true });
       return;
     }
     await interaction.editReply(noticeView(result.notice));
     await interaction.followUp({
-      content: [result.notice.status === 'done' ? '✅ 告知を出しました。' : '⚠️ 出せなかった出し先があります。', ...result.lines].join('\n'),
+      content: [result.notice.status === 'done' || targets.every(target => result.notice.results[target]?.ref) ? '✅ 告知を出しました。' : '⚠️ 出せなかった出し先があります。', ...result.lines].join('\n'),
       allowedMentions: { parse: [] },
     });
   } catch (error) {

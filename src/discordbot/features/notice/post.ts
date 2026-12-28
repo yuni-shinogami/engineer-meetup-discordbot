@@ -4,7 +4,7 @@ import { postLtGroupAnnouncement } from '../../../vrchat/postLtAnnouncement';
 import { postTweet, postTweetWithImage } from '../../../x/xBot';
 import { config } from '../../config';
 import { xPostUrl } from '../../shared/x-post-url';
-import { vrchatTextOf, vrchatTitleOf, xTextOf } from './notice';
+import { vrchatTextOf, vrchatTitleOf, waitingTargets, xTextOf } from './notice';
 import { noticeStore } from './store';
 import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './types';
 
@@ -63,9 +63,14 @@ const inFlight = new Set<string>();
 /**
  * まだ出していない出し先に投稿し、結果の行（運営への報告）を返す。
  * 出し先ごとに控えを書くので、途中で止まっても、出せた分はもう出さない。
+ * only を渡すと、その出し先だけに出す（出し先ごとに日時を分けた告知）。時刻を待っている出し先が残れば、予約中に戻す。
  * 取り消された告知・下書き・ほかで投稿中の告知には何もせず、null を返す。
  */
-export async function postNotice(client: Client, id: string): Promise<{ notice: Notice; lines: string[] } | null> {
+export async function postNotice(
+  client: Client,
+  id: string,
+  only: readonly NoticeTarget[] = NOTICE_TARGETS,
+): Promise<{ notice: Notice; lines: string[] } | null> {
   if (inFlight.has(id)) return null;
   inFlight.add(id);
   try {
@@ -80,7 +85,7 @@ export async function postNotice(client: Client, id: string): Promise<{ notice: 
     };
     const lines: string[] = [];
     for (const target of NOTICE_TARGETS) {
-      if (!notice.targets.includes(target)) continue;
+      if (!notice.targets.includes(target) || !only.includes(target)) continue;
       const label = NOTICE_TARGET_LABELS[target];
       if (notice.results[target]?.ref) {
         lines.push(`⏭️ ${label}: 投稿済み`);
@@ -102,7 +107,7 @@ export async function postNotice(client: Client, id: string): Promise<{ notice: 
       }
     }
     const allPosted = notice.targets.every(target => notice!.results[target]?.ref);
-    notice = noticeStore.update(id, { status: allPosted ? 'done' : 'failed' });
+    notice = noticeStore.update(id, { status: allPosted ? 'done' : waitingTargets(notice).length > 0 ? 'scheduled' : 'failed' });
     return { notice, lines };
   } finally {
     inFlight.delete(id);

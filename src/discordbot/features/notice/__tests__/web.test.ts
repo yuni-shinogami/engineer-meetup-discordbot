@@ -199,7 +199,7 @@ describe('直す・取り消す・出し直す', () => {
     mocks.postNotice.mockResolvedValue({ notice: { ...mocks.notices.get('abc123')!, status: 'done' }, lines: ['✅ X: url'] });
     const res = await post('api/notices/abc123/run', {});
     expect(await res.json()).toMatchObject({ notice: { status: 'done' }, lines: ['✅ X: url'] });
-    expect(mocks.postNotice).toHaveBeenCalledWith(client, 'abc123');
+    expect(mocks.postNotice).toHaveBeenCalledWith(client, 'abc123', ['x']);
 
     stored({ status: 'scheduled' });
     expect((await post('api/notices/abc123/run', {})).status).toBe(400);
@@ -330,5 +330,99 @@ describe('予約せずに今すぐ出す', () => {
       expect((await post('api/notices/abc123/publish', valid())).status).toBe(400);
     }
     expect(mocks.postNotice).not.toHaveBeenCalled();
+  });
+});
+
+describe('出し先ごとに日時を分ける', () => {
+  const X_AT = new Date(2099, 11, 25, 19, 0).toISOString();
+  const VRCHAT_AT = new Date(2099, 11, 25, 21, 0).toISOString();
+  const staggered = (patch: Record<string, unknown> = {}) => valid({
+    targets: ['x', 'discord', 'vrchat'],
+    atByTarget: { x: '2099-12-25T19:00', discord: '2099-12-25T19:00', vrchat: '2099-12-25T21:00' },
+    ...patch,
+  });
+  const postedX = { x: { ref: 'https://x.com/1', postedAt: 't', error: null } };
+
+  it('いちばん早い日時を告知の日時にし、違う出し先の日時だけを別に持つ', async () => {
+    const res = await post('api/notices', staggered());
+    expect(res.status).toBe(200);
+    expect(mocks.notices.get('abc123')).toMatchObject({ at: X_AT, atByTarget: { vrchat: VRCHAT_AT } });
+    expect((await res.json() as { notice: Record<string, unknown> }).notice).toMatchObject({
+      staggered: true,
+      atLocalByTarget: { x: '2099-12-25T19:00', discord: '2099-12-25T19:00', vrchat: '2099-12-25T21:00' },
+      atLabel: '12月25日(金) 19:00（X・Discord のお知らせ）／12月25日(金) 21:00（VRChat グループ）',
+    });
+  });
+
+  it('分けるのをやめると、全部の出し先が同じ日時に戻る', async () => {
+    await post('api/notices', staggered());
+    await post('api/notices/abc123', valid({ targets: ['x', 'vrchat'] }), WRITE, 'PUT');
+    expect(mocks.notices.get('abc123')).toMatchObject({ at: new Date(2099, 11, 25, 20, 0).toISOString(), atByTarget: {} });
+  });
+
+  it('過ぎた日時・空の日時があれば、どの出し先かを返して予約しない。選んでいない出し先の日時は見ない', async () => {
+    for (const vrchat of ['2020-01-01T21:00', '']) {
+      const res = await post('api/notices', staggered({ atByTarget: { x: '2099-12-25T19:00', discord: '2099-12-25T19:00', vrchat } }));
+      expect(res.status).toBe(400);
+      expect((await res.json() as { error: string }).error).toContain('VRChat グループ');
+    }
+    expect((await post('api/notices', staggered({ targets: ['x'], atByTarget: { x: '2099-12-25T19:00', vrchat: '' } }))).status).toBe(200);
+  });
+
+  it('下書きでも分けた日時を残す', async () => {
+    await post('api/notices', staggered({ draft: true }));
+    expect(mocks.notices.get('abc123')).toMatchObject({ status: 'draft', at: X_AT, atByTarget: { vrchat: VRCHAT_AT } });
+  });
+
+  it('一部を出した後に直しても、出したものは変えず、残りの日時と文面だけを変える', async () => {
+    const past = new Date(2020, 0, 1, 19, 0).toISOString();
+    stored({ targets: ['x', 'vrchat'], at: past, atByTarget: { vrchat: VRCHAT_AT }, results: postedX });
+    const res = await post('api/notices/abc123', staggered({
+      targets: ['vrchat'], isProd: false, vrchatText: '直した本文', atByTarget: { vrchat: '2099-12-25T22:00' },
+    }), WRITE, 'PUT');
+    expect(res.status).toBe(200);
+    expect(mocks.notices.get('abc123')).toMatchObject({
+      targets: ['x', 'vrchat'],
+      isProd: true,
+      at: past,
+      atByTarget: { vrchat: new Date(2099, 11, 25, 22, 0).toISOString() },
+      vrchatText: '直した本文',
+      results: postedX,
+    });
+  });
+
+  it('一部を出した告知は下書きに戻せない', async () => {
+    stored({ targets: ['x', 'vrchat'], atByTarget: { vrchat: VRCHAT_AT }, results: postedX });
+    expect((await post('api/notices/abc123', staggered({ draft: true }), WRITE, 'PUT')).status).toBe(400);
+    expect(mocks.notices.get('abc123')?.status).toBe('scheduled');
+  });
+
+  it('出せなかった出し先は、日時を変えなければ控えを残し、先の日時に変えればもう一度予約する', async () => {
+    const past = new Date(2020, 0, 1, 19, 0).toISOString();
+    const failedX = { x: { ref: null, postedAt: null, error: 'X が落ちています' } };
+    stored({ targets: ['x', 'vrchat'], at: past, atByTarget: { vrchat: VRCHAT_AT }, results: failedX });
+    const body = (x: string) => staggered({ targets: ['x', 'vrchat'], atByTarget: { x, vrchat: '2099-12-25T21:00' } });
+    expect((await post('api/notices/abc123', body('2020-01-01T19:00'), WRITE, 'PUT')).status).toBe(200);
+    expect(mocks.notices.get('abc123')?.results).toEqual(failedX);
+    expect((await post('api/notices/abc123', body('2099-12-25T20:30'), WRITE, 'PUT')).status).toBe(200);
+    expect(mocks.notices.get('abc123')?.results).toEqual({});
+  });
+
+  it('残りを待っている間に「今すぐ出す」と、出せなかった出し先だけに出す', async () => {
+    const failedX = { x: { ref: null, postedAt: null, error: 'X が落ちています' } };
+    stored({ targets: ['x', 'vrchat'], atByTarget: { vrchat: VRCHAT_AT }, results: failedX });
+    mocks.postNotice.mockResolvedValue({ notice: mocks.notices.get('abc123')!, lines: ['✅ X: url'] });
+    expect((await post('api/notices/abc123/run', {})).status).toBe(200);
+    expect(mocks.postNotice).toHaveBeenCalledWith(client, 'abc123', ['x']);
+  });
+
+  it('予約せずに今すぐ出すと、分けた日時は使わない。もう出した出し先の控えは残す', async () => {
+    mocks.postNotice.mockImplementation(async (_client: unknown, id: string) => ({ notice: mocks.store.get(id)!, lines: [] }));
+    stored({ targets: ['x', 'vrchat'], at: X_AT, atByTarget: { vrchat: VRCHAT_AT }, results: postedX });
+    expect((await post('api/notices/abc123/publish', staggered({ targets: ['x', 'vrchat'] }))).status).toBe(200);
+    const saved = mocks.notices.get('abc123')!;
+    expect(saved.results).toEqual(postedX);
+    expect(Math.abs(new Date(saved.at!).getTime() - Date.now())).toBeLessThan(60_000);
+    expect(saved.atByTarget).toEqual({ x: X_AT });
   });
 });

@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { buildCustomId } from '../../interactions';
-import { vrchatTitleOf, whenLabel } from './notice';
+import { isStaggered, retryTargets, vrchatTitleOf, whenLabel } from './notice';
 import { Notice, NOTICE_STATUS_LABELS, NOTICE_TARGET_LABELS, NOTICE_TARGETS } from './types';
 
 /*
@@ -43,7 +43,7 @@ function resultLines(notice: Notice): string[] {
 export function noticeLine(notice: Notice): string {
   const head = notice.text.split('\n')[0]!.slice(0, 30);
   const targets = NOTICE_TARGETS.filter(target => notice.targets.includes(target)).map(target => NOTICE_TARGET_LABELS[target]).join('・');
-  return `・\`${notice.id}\` ${whenLabel(notice.at)}${notice.isProd ? '' : '（テスト）'}　${targets}　${NOTICE_STATUS_LABELS[notice.status]}　${head}`;
+  return `・\`${notice.id}\` ${whenLabel(notice)}${notice.isProd ? '' : '（テスト）'}　${targets}　${NOTICE_STATUS_LABELS[notice.status]}　${head}`;
 }
 
 /** 予約した告知の内容の確認と、状態に合ったボタン。メッセージの返信・編集にそのまま渡せる。 */
@@ -51,10 +51,11 @@ export function noticeView(notice: Notice) {
   const lines = [
     `📣 **予約した告知** \`${notice.id}\`（${notice.isProd ? '🚀本番' : '🧪テスト'}）`,
     `状態: ${NOTICE_STATUS_LABELS[notice.status]}`,
-    `日時: ${whenLabel(notice.at)}`,
+    `日時: ${whenLabel(notice)}`,
     `出し先: ${targetLine(notice)}`,
     `画像: ${notice.imagePath ? 'あり（X と Discord に付けます）' : 'なし'}`,
     ...resultLines(notice),
+    ...(notice.status === 'scheduled' && isStaggered(notice) ? ['出し先ごとの日時は、管理画面で変えます。'] : []),
     ...(notice.status === 'draft' ? ['下書きは、管理画面で続きを書いて予約します。'] : []),
     '',
     '**本文**',
@@ -68,11 +69,11 @@ export function noticeView(notice: Notice) {
     new ButtonBuilder().setCustomId(buildCustomId(key, notice.id)).setLabel(label).setStyle(style);
   const buttons: ButtonBuilder[] = [];
   if (notice.status === 'scheduled') {
-    buttons.push(
-      button(NOTICE_EDIT_BUTTON, '✏️ 文面を直す', ButtonStyle.Secondary),
-      button(NOTICE_RETIME_BUTTON, '🕒 日時を変える', ButtonStyle.Secondary),
-      button(NOTICE_CANCEL_BUTTON, '🗑️ 取り消す', ButtonStyle.Danger),
-    );
+    if (retryTargets(notice).length > 0) buttons.push(button(NOTICE_RUN_BUTTON, '▶️ 出せなかった出し先を今すぐ出す', ButtonStyle.Primary));
+    buttons.push(button(NOTICE_EDIT_BUTTON, '✏️ 文面を直す', ButtonStyle.Secondary));
+    // 出し先ごとに分けた日時は、1 つの入力欄では直せないので、管理画面で変える
+    if (!isStaggered(notice)) buttons.push(button(NOTICE_RETIME_BUTTON, '🕒 日時を変える', ButtonStyle.Secondary));
+    buttons.push(button(NOTICE_CANCEL_BUTTON, '🗑️ 取り消す', ButtonStyle.Danger));
   } else if (notice.status === 'failed' || notice.status === 'missed') {
     buttons.push(
       button(NOTICE_RUN_BUTTON, '▶️ 残りを今すぐ出す', ButtonStyle.Primary),

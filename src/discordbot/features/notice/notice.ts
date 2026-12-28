@@ -1,6 +1,6 @@
 import { formatDateKey, formatMeetupDate, nextDateKeyForMonthDay, parseDateKey } from '../../shared/meetup-dates';
 import { weightedLength, X_MAX_WEIGHT } from '../lt/index';
-import { Notice, NoticeTarget } from './types';
+import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './types';
 
 /*
  * 予約した告知の、日時の読み書きと文面の決まり。
@@ -43,9 +43,52 @@ export function formatWhen(date: Date): string {
   return `${formatMeetupDate(formatDateKey(date))} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** 告知の日時の見せ方。下書きでまだ決めていなければ「日時未定」。 */
-export function whenLabel(at: string | null): string {
-  return at ? formatWhen(new Date(at)) : '日時未定';
+/** その出し先に出す日時（ISO 形式）。出し先だけの日時が無ければ、告知の日時。 */
+export function atOf(notice: Pick<Notice, 'at' | 'atByTarget'>, target: NoticeTarget): string | null {
+  return notice.atByTarget?.[target] ?? notice.at;
+}
+
+/** 出し先ごとに日時を分けているか。 */
+export function isStaggered(notice: Pick<Notice, 'atByTarget'>): boolean {
+  return Object.keys(notice.atByTarget ?? {}).length > 0;
+}
+
+/** 出し先ごとの日時を、レコードに入れる形（いちばん早い日時と、それと違う出し先の日時）にする。 */
+export function splitTimes(times: Partial<Record<NoticeTarget, string>>): Pick<Notice, 'at'> & Required<Pick<Notice, 'atByTarget'>> {
+  const entries = Object.entries(times) as [NoticeTarget, string][];
+  const at = entries.map(([, time]) => time).sort()[0] ?? null;
+  return { at, atByTarget: Object.fromEntries(entries.filter(([, time]) => time !== at)) };
+}
+
+/** まだ出していない出し先（出せなかった出し先も含む）。 */
+export function unpostedTargets(notice: Pick<Notice, 'targets' | 'results'>): NoticeTarget[] {
+  return notice.targets.filter(target => !notice.results[target]?.ref);
+}
+
+/** これから時刻が来たら自動で出す出し先。一度出そうとして出せなかった出し先は、自動では出し直さないので含まない。 */
+export function waitingTargets(notice: Pick<Notice, 'targets' | 'results'>): NoticeTarget[] {
+  return notice.targets.filter(target => !notice.results[target]);
+}
+
+/** 「今すぐ出す」ボタンで出し直す出し先。まだ時刻を待っている出し先があれば、それには触らず、出せなかった出し先だけにする。 */
+export function retryTargets(notice: Pick<Notice, 'status' | 'targets' | 'results'>): NoticeTarget[] {
+  if (notice.status === 'failed' || notice.status === 'missed') return unpostedTargets(notice);
+  if (notice.status !== 'scheduled') return [];
+  return unpostedTargets(notice).filter(target => notice.results[target]);
+}
+
+/**
+ * 告知の日時の見せ方。下書きでまだ決めていなければ「日時未定」。
+ * 出し先ごとに分けていれば、「12月25日(金) 19:00（X）／12月25日(金) 21:00（VRChat グループ）」のように早い順に並べる。
+ */
+export function whenLabel(notice: Pick<Notice, 'at' | 'atByTarget' | 'targets'>, targets: readonly NoticeTarget[] = notice.targets): string {
+  if (!isStaggered(notice)) return notice.at ? formatWhen(new Date(notice.at)) : '日時未定';
+  const byTime = new Map<string, string[]>();
+  for (const target of NOTICE_TARGETS) {
+    const at = targets.includes(target) ? atOf(notice, target) : null;
+    if (at) byTime.set(at, [...(byTime.get(at) ?? []), NOTICE_TARGET_LABELS[target]]);
+  }
+  return [...byTime].sort(([a], [b]) => a.localeCompare(b)).map(([at, labels]) => `${formatWhen(new Date(at))}（${labels.join('・')}）`).join('／');
 }
 
 /** 日時を、入力し直せる「2026-12-25 20:00」形式にする（日時を変えるモーダルの初期値）。 */
