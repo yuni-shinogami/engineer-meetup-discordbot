@@ -3,10 +3,12 @@ import { Server } from 'http';
 import path from 'path';
 import { Client } from 'discord.js';
 import { AdminWebHandler, AdminWebRequest, BadRequest, createAdminWebServer, readJson, sendJson, sendPage } from '../../shared/admin-web';
-import { contentProblems, formatWhen, formatWhenInput, NOTICE_TEXT_MAX, parseWhen, VRCHAT_TITLE_MAX, whenLabel } from './notice';
+import {
+  atOf, contentProblems, formatWhen, formatWhenInput, isStaggered, NOTICE_TEXT_MAX, parseWhen, retryTargets, splitTimes, VRCHAT_TITLE_MAX, waitingTargets, whenLabel,
+} from './notice';
 import { postNotice, postNoticeTest } from './post';
 import { NOTICE_IMAGE_MAX_BYTES, NoticeImageError, noticeStore } from './store';
-import { Notice, NOTICE_TARGETS, NoticeTarget } from './types';
+import { Notice, NOTICE_TARGET_LABELS, NOTICE_TARGETS, NoticeTarget } from './types';
 import { X_MAX_WEIGHT } from '../lt/index';
 
 /*
@@ -19,13 +21,17 @@ import { X_MAX_WEIGHT } from '../lt/index';
 const INDEX_HTML = path.join(__dirname, 'web-assets', 'index.html');
 /** 画面に渡す形。サーバーのファイルのパスは出さず、日時は入力欄にそのまま入る形も付ける。 */
 function toJson(notice: Notice) {
-  const { imagePath, ...rest } = notice;
+  const { imagePath, atByTarget: _atByTarget, ...rest } = notice;
+  // 日時が未定の下書きは、入力欄を空にする
+  const local = (at: string | null) => (at ? formatWhenInput(new Date(at)).replace(' ', 'T') : '');
   return {
     ...rest,
     hasImage: Boolean(imagePath && fs.existsSync(imagePath)),
-    // 日時が未定の下書きは、入力欄を空にする
-    atLocal: notice.at ? formatWhenInput(new Date(notice.at)).replace(' ', 'T') : '',
-    atLabel: whenLabel(notice.at),
+    atLocal: local(notice.at),
+    atLocalByTarget: Object.fromEntries(notice.targets.map(target => [target, local(atOf(notice, target))])),
+    staggered: isStaggered(notice),
+    atLabel: whenLabel(notice),
+    retryTargets: retryTargets(notice),
   };
 }
 
@@ -47,15 +53,58 @@ function readContent(body: Record<string, unknown>) {
   return fields;
 }
 
-/** 画面から送られた文面・出し先・日時を確かめて、レコードに入れる形にする。 */
-function readFields(body: Record<string, unknown>, now: Date) {
+/** もう出した出し先。出したものは変えられないので、直すときもそのまま残す。 */
+const postedTargets = (current: Notice | null) => (current ? current.targets.filter(target => current.results[target]?.ref) : []);
+
+/** 画面から送られた文面と出し先に、もう出した出し先を残す（一部を出した後に直したとき）。 */
+function readContentFor(body: Record<string, unknown>, current: Notice | null) {
   const fields = readContent(body);
-  const at = parseWhen(text(body['at']).replace('T', ' '), now);
-  const problems = contentProblems(fields);
-  if (!at) problems.unshift('日時を読めませんでした。');
-  else if (at.getTime() <= now.getTime()) problems.unshift(`${formatWhen(at)} はもう過ぎています。`);
+  const posted = postedTargets(current);
+  if (!current || posted.length === 0) return fields;
+  const targets = NOTICE_TARGETS.filter(target => fields.targets.includes(target) || posted.includes(target));
+  return { ...fields, targets, isProd: current.isProd };
+}
+
+/** 画面から送られた日時の文字列。atByTarget があれば出し先ごとの日時、無ければ全部の出し先に同じ日時を使う。 */
+function whenTextOf(body: Record<string, unknown>, target: NoticeTarget): string {
+  const byTarget = body['atByTarget'];
+  const value = byTarget && typeof byTarget === 'object' ? (byTarget as Record<string, unknown>)[target] : body['at'];
+  return text(value).replace('T', ' ');
+}
+
+/** 画面から送られた文面・出し先・日時を確かめて、レコードに入れる形にする。current は、直す前の告知（新しい告知なら null）。 */
+function readFields(body: Record<string, unknown>, now: Date, current: Notice | null = null) {
+  const fields = readContentFor(body, current);
+  const posted = postedTargets(current);
+  const times: Partial<Record<NoticeTarget, string>> = {};
+  const results: Notice['results'] = {};
+  const timeProblems = new Set<string>();
+  const byTarget = Boolean(body['atByTarget']);
+  for (const target of fields.targets) {
+    const before = current?.results[target];
+    if (current && posted.includes(target)) {
+      times[target] = atOf(current, target)!;
+      results[target] = before!;
+      continue;
+    }
+    const at = parseWhen(whenTextOf(body, target), now);
+    if (!at) {
+      timeProblems.add(byTarget ? `${NOTICE_TARGET_LABELS[target]} の日時を読めませんでした。` : '日時を読めませんでした。');
+      continue;
+    }
+    times[target] = at.toISOString();
+    // 出せなかった出し先は、日時を変えなければ控えを残す（自動では出し直さない）。日時を変えたら、その日時にもう一度出す
+    if (before && times[target] === atOf(current!, target)) results[target] = before;
+    else if (at.getTime() <= now.getTime()) {
+      timeProblems.add(byTarget ? `${NOTICE_TARGET_LABELS[target]} の ${formatWhen(at)} はもう過ぎています。` : `${formatWhen(at)} はもう過ぎています。`);
+    }
+  }
+  const problems = [...timeProblems, ...contentProblems({ ...fields, targets: fields.targets.filter(target => !posted.includes(target)) })];
+  if (problems.length === 0 && waitingTargets({ targets: fields.targets, results }).length === 0) {
+    problems.push('これから出す出し先がありません。出せなかった出し先は、日時を変えるか、「出せなかった出し先を今すぐ出す」で出してください。');
+  }
   if (problems.length > 0) throw new BadRequest(problems.join('\n'));
-  return { ...fields, at: at!.toISOString() };
+  return { ...fields, ...splitTimes(times), results };
 }
 
 /** 下書きに入れられる文面の長さ。書きかけを断らないよう、予約のときの上限より長くしておく。 */
@@ -65,15 +114,25 @@ const DRAFT_TEXT_MAX = 5000;
  * 下書きとして残す内容。書きかけを残すためのものなので、日時や出し先が決まっていなくても、
  * X の上限を超えていても受け付ける（予約するときに確かめる）。
  */
-function readDraft(body: Record<string, unknown>, now: Date) {
+function readDraft(body: Record<string, unknown>, now: Date, current: Notice | null = null) {
+  if (postedTargets(current).length > 0) throw new BadRequest('もう出した出し先があるので、下書きには戻せません。残りを出さないときは、予約を取り消してください。');
   const fields = readContent(body);
   const bodies = [fields.text, fields.xText ?? '', fields.vrchatText ?? ''];
   if (bodies.every(value => value === '')) throw new BadRequest('下書きに残す文面がありません。');
   if (bodies.some(value => value.length > DRAFT_TEXT_MAX)) throw new BadRequest(`文面が長すぎます。${DRAFT_TEXT_MAX} 文字以下にしてください。`);
-  const whenText = text(body['at']);
-  const at = whenText ? parseWhen(whenText.replace('T', ' '), now) : null;
-  if (whenText && !at) throw new BadRequest('日時を読めませんでした。');
-  return { ...fields, at: at ? at.toISOString() : null };
+  const read = (whenText: string) => {
+    const at = whenText ? parseWhen(whenText, now) : null;
+    if (whenText && !at) throw new BadRequest('日時を読めませんでした。');
+    return at?.toISOString();
+  };
+  // 出し先を決めていない下書きも、日時だけは残す
+  const base = read(text(body['at']).replace('T', ' ')) ?? null;
+  const times: Partial<Record<NoticeTarget, string>> = {};
+  for (const target of fields.targets) {
+    const at = read(whenTextOf(body, target));
+    if (at) times[target] = at;
+  }
+  return { ...fields, ...(Object.keys(times).length > 0 ? splitTimes(times) : { at: base, atByTarget: {} }), results: {} };
 }
 
 /** data URL（data:image/png;base64,…）の画像を保存して、パスを返す。 */
@@ -155,8 +214,10 @@ async function route({ client, req, res, method, parts, login }: AdminWebRequest
   if (method === 'POST' && ((id === 'publish' && !action) || (id && action === 'publish'))) {
     const body = await readJson(req);
     const existing = action === 'publish' ? editableOrThrow(id!) : null;
-    const fields = readContent(body);
-    const problems = contentProblems(fields);
+    const fields = readContentFor(body, existing);
+    const posted = postedTargets(existing);
+    const rest = fields.targets.filter(target => !posted.includes(target));
+    const problems = contentProblems({ ...fields, targets: rest });
     if (problems.length > 0) throw new BadRequest(problems.join('\n'));
     const targetId = existing?.id ?? noticeStore.newId();
     // image: 文字列なら差し替え、null なら外す、無ければそのまま
@@ -164,12 +225,15 @@ async function route({ client, req, res, method, parts, login }: AdminWebRequest
     if (typeof body['image'] === 'string') imagePath = saveDataUrl(targetId, body['image']);
     else if (body['image'] === null) imagePath = null;
     // 出した日時を記録に残す。書いてすぐ投稿を始めるので、見回りが先に出すことはない（同じ告知は同時に 1 回しか動かない）
-    const at = new Date().toISOString();
+    const now = new Date().toISOString();
+    const times = splitTimes(Object.fromEntries(fields.targets.map(target => [target, posted.includes(target) ? atOf(existing!, target)! : now])));
     if (existing) {
       editableOrThrow(targetId);
-      noticeStore.update(targetId, { ...fields, imagePath, at, status: 'scheduled' });
+      // もう出した出し先のほかは、控えを消して出し直す
+      const results = Object.fromEntries(posted.map(target => [target, existing.results[target]!]));
+      noticeStore.update(targetId, { ...fields, ...times, results, imagePath, status: 'scheduled' });
     } else {
-      noticeStore.add(targetId, { ...fields, imagePath, at, createdBy: login, channelId: '' });
+      noticeStore.add(targetId, { ...fields, ...times, imagePath, createdBy: login, channelId: '' });
     }
     const result = await postNotice(client, targetId);
     if (!result) throw new BadRequest('この告知は、いま投稿しているところか、もう出し終わっています。');
@@ -181,7 +245,7 @@ async function route({ client, req, res, method, parts, login }: AdminWebRequest
     const body = await readJson(req);
     // draft: true なら、予約せずに下書きとして残す
     const draft = body['draft'] === true;
-    const fields = draft ? readDraft(body, new Date()) : readFields(body, new Date());
+    const { results: _results, ...fields } = draft ? readDraft(body, new Date()) : readFields(body, new Date());
     const newId = noticeStore.newId();
     const imagePath = body['image'] ? saveDataUrl(newId, body['image']) : null;
     // 結果は運営チャンネルに知らせる（channelId が空なら runner が運営チャンネルに送る）
@@ -194,7 +258,7 @@ async function route({ client, req, res, method, parts, login }: AdminWebRequest
     const current = editableOrThrow(id);
     // draft: true なら下書きにする（予約中の告知は予約から外れる）。false なら予約する（下書きはここで予約になる）
     const draft = body['draft'] === true;
-    const fields = draft ? readDraft(body, new Date()) : readFields(body, new Date());
+    const fields = draft ? readDraft(body, new Date(), current) : readFields(body, new Date(), current);
     // image: 文字列なら差し替え、null なら外す、無ければそのまま
     let imagePath = current.imagePath;
     if (typeof body['image'] === 'string') imagePath = saveDataUrl(id, body['image']);
@@ -212,8 +276,9 @@ async function route({ client, req, res, method, parts, login }: AdminWebRequest
   }
   if (method === 'POST' && id && action === 'run') {
     const notice = noticeStore.get(id);
-    if (!notice || !['failed', 'missed'].includes(notice.status)) throw new BadRequest('この告知は、いま出し直せる状態ではありません。画面を読み直してください。');
-    const result = await postNotice(client, id);
+    const targets = notice ? retryTargets(notice) : [];
+    if (targets.length === 0) throw new BadRequest('この告知は、いま出し直せる状態ではありません。画面を読み直してください。');
+    const result = await postNotice(client, id, targets);
     if (!result) throw new BadRequest('この告知は、いま投稿しているところか、もう出し終わっています。');
     sendJson(res, 200, { notice: toJson(result.notice), lines: result.lines });
     return;

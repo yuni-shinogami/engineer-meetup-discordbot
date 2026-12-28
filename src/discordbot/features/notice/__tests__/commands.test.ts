@@ -47,6 +47,7 @@ import {
   resetPendingNotices,
 } from '../commands/notice';
 import { noticeFeature } from '../feature';
+import { noticeView } from '../view';
 
 type Mock = ReturnType<typeof vi.fn>;
 type View = { content: string; components: { toJSON(): { components: { custom_id: string }[] } }[]; files?: unknown[] };
@@ -275,7 +276,7 @@ describe('内容の確認のボタン', () => {
     mocks.postNotice.mockResolvedValue({ notice: { ...mocks.notices.get('abc123')!, status: 'done' }, lines: ['✅ X: url'] });
     const run = button();
     await handleNoticeRunButton(run, ['abc123']);
-    expect(mocks.postNotice).toHaveBeenCalledWith(run.client, 'abc123');
+    expect(mocks.postNotice).toHaveBeenCalledWith(run.client, 'abc123', ['x', 'discord']);
     expect((run.followUp.mock.calls[0]![0] as { content: string }).content).toContain('✅ 告知を出しました。');
 
     stored({ status: 'scheduled' });
@@ -322,5 +323,16 @@ describe('noticeFeature', () => {
     expect(Object.keys(noticeFeature.modals ?? {}).sort()).toEqual(['notice:add-modal', 'notice:edit-modal', 'notice:retime-modal']);
     expect(noticeFeature.onReady).toBeTypeOf('function');
     expect(noticeFeature.web).toBeTypeOf('function');
+  });
+});
+
+describe('出し先ごとに日時を分けた告知', () => {
+  it('日時を変えるボタンは出さず、古い確認から押されても管理画面に案内する', async () => {
+    const notice = stored({ atByTarget: { discord: new Date(2026, 11, 25, 21, 0).toISOString() } });
+    expect(buttonIds(noticeView(notice) as unknown as View)).toEqual(['notice:edit:abc123', 'notice:cancel:abc123']);
+    const press = modal({ when: '2099-12-25 20:00' });
+    await handleNoticeRetimeModal(press, ['abc123']);
+    expect((press.reply.mock.calls[0]![0] as { content: string }).content).toContain('管理画面');
+    expect(mocks.notices.get('abc123')).toEqual(notice);
   });
 });

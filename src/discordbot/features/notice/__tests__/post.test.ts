@@ -292,3 +292,74 @@ describe('下書き', () => {
     expect(mocks.notices.get('aaaaaa')?.status).toBe('draft');
   });
 });
+
+describe('出し先ごとに日時を分けた告知', () => {
+  const X_AT = new Date(2026, 11, 25, 19, 0);
+  const VRCHAT_AT = new Date(2026, 11, 25, 21, 0);
+  const staggered = (patch: Partial<Notice> = {}) => notice({
+    targets: ['x', 'vrchat'], at: X_AT.toISOString(), atByTarget: { vrchat: VRCHAT_AT.toISOString() }, ...patch,
+  });
+  const reports = (c: ReturnType<typeof client>) => c.send.mock.calls.map(call => (call[0] as { content: string }).content);
+
+  it('19 時に X だけ、21 時に VRChat グループだけに出し、最後に投稿済みにする', async () => {
+    staggered();
+    const c = client();
+    expect(await runDueNotices(c.client, X_AT)).toBe(1);
+    expect(mocks.postTweet).toHaveBeenCalledTimes(1);
+    expect(mocks.postGroup).not.toHaveBeenCalled();
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('scheduled');
+    expect(reports(c)[0]).toContain('🕒 残りは予定どおりに出します: 12月25日(金) 21:00（VRChat グループ）');
+
+    // 間の見回りでは何もしない
+    expect(await runDueNotices(c.client, new Date(X_AT.getTime() + 60 * 60 * 1000))).toBe(0);
+
+    expect(await runDueNotices(c.client, VRCHAT_AT)).toBe(1);
+    expect(mocks.postTweet).toHaveBeenCalledTimes(1);
+    expect(mocks.postGroup).toHaveBeenCalledTimes(1);
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('done');
+  });
+
+  it('X に出せなくても、VRChat グループには予定どおりに出す。X は自動では出し直さない', async () => {
+    staggered();
+    mocks.postTweet.mockRejectedValue(new Error('X が落ちています'));
+    const c = client();
+    await runDueNotices(c.client, X_AT);
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('scheduled');
+    expect(reports(c)[0]).toContain('⚠️ 予約した告知で、出せなかった出し先があります。');
+    await runDueNotices(c.client, new Date(X_AT.getTime() + 20_000));
+    expect(mocks.postTweet).toHaveBeenCalledTimes(1);
+    await runDueNotices(c.client, VRCHAT_AT);
+    expect(mocks.postGroup).toHaveBeenCalledTimes(1);
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('failed');
+  });
+
+  it('Bot が止まっていて X の時刻だけ大きく過ぎたら、X は出さずに知らせ、VRChat グループは予定どおりに出す', async () => {
+    staggered();
+    const c = client();
+    await runDueNotices(c.client, new Date(X_AT.getTime() + GRACE_MS + 1000));
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('scheduled');
+    expect(reports(c)[0]).toContain('12月25日(金) 19:00（X）');
+    await runDueNotices(c.client, VRCHAT_AT);
+    expect(mocks.postGroup).toHaveBeenCalledTimes(1);
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+  });
+
+  it('遅れた出し先と時刻ちょうどの出し先が重なったら、時刻ちょうどの方だけに出す', async () => {
+    staggered();
+    await runDueNotices(client().client, VRCHAT_AT);
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.postGroup).toHaveBeenCalledTimes(1);
+    expect(mocks.notices.get('aaaaaa')?.status).toBe('failed');
+  });
+
+  it('X の投稿の途中で Bot が止まっても、X は出し直さず、VRChat グループは予定どおりに出す', async () => {
+    staggered({ status: 'posting' });
+    const c = client();
+    await recoverInterruptedNotices(c.client, new Date(X_AT.getTime() + 60_000));
+    expect(mocks.notices.get('aaaaaa')).toMatchObject({ status: 'scheduled', results: { x: { ref: null } } });
+    await runDueNotices(c.client, VRCHAT_AT);
+    expect(mocks.postTweet).not.toHaveBeenCalled();
+    expect(mocks.postGroup).toHaveBeenCalledTimes(1);
+  });
+});
